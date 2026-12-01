@@ -167,7 +167,7 @@ export async function getNativeDeviceInfo(): Promise<DeviceInfo> {
     is_charging: null,
     enrolled: false,
     last_heartbeat: null,
-    agent_version: '0.2.4',
+    agent_version: '0.2.19',
   };
 }
 
