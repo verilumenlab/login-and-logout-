@@ -26,8 +26,8 @@ services:
         value: "false"
       - key: SECRET_KEY
         generateValue: true
-      # Shared with the desktop-release GitHub workflow (secret RELEASE_CI_TOKEN). CI release
-      # uploads are refused until this is set to a random value of at least 32 characters.
+      # Bearer token for the /releases/*/ci-* endpoints (no workflow calls them yet). Those endpoints
+      # answer 503 until this is set to a random value of at least 32 characters.
       - key: RELEASE_CI_TOKEN
         sync: false
       # Neon Postgres. Paste the DIRECT connection string (host without "-pooler"), e.g.
