@@ -84,6 +84,14 @@ class EmailService:
         safe_attachments: list[dict[str, str]] = []
         if attachments:
             for att in attachments:
+                report_file_id = att.get("report_file_id")
+                if report_file_id:
+                    # Stored in the database; materialized to a temp file when the email is sent.
+                    safe_attachments.append({
+                        "filename": att.get("filename") or "report.xlsx",
+                        "report_file_id": str(report_file_id),
+                    })
+                    continue
                 raw_path = att.get("path")
                 if not raw_path:
                     continue
@@ -152,17 +160,27 @@ class EmailService:
             except Exception:
                 attachments = []
 
+        from app.services.report_storage import materialize_report_attachments
+
+        temp_paths = await materialize_report_attachments(db, attachments)
         transport = get_email_transport()
-        send_result = await transport.send(
-            recipient_email=outbox.recipient_email,
-            subject=outbox.subject,
-            body_html=outbox.body_html,
-            body_text=outbox.body_text,
-            recipient_name=outbox.recipient_name,
-            sender_email=outbox.sender_email,
-            sender_name=outbox.sender_name,
-            attachments=attachments,
-        )
+        try:
+            send_result = await transport.send(
+                recipient_email=outbox.recipient_email,
+                subject=outbox.subject,
+                body_html=outbox.body_html,
+                body_text=outbox.body_text,
+                recipient_name=outbox.recipient_name,
+                sender_email=outbox.sender_email,
+                sender_name=outbox.sender_name,
+                attachments=attachments,
+            )
+        finally:
+            for temp_path in temp_paths:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
 
         now = datetime.now(UTC)
         if send_result.success:
@@ -1095,6 +1113,7 @@ class EmailService:
         attachment_path: str | None = None,
         attachment_filename: str | None = None,
         resend_token: str | None = None,
+        attachment_report_file_id: uuid.UUID | None = None,
     ) -> EmailOutbox:
         """Dispatches automated attendance digests with optional Excel attachments.
 
@@ -1139,7 +1158,14 @@ class EmailService:
             }
 
         attachments = None
-        if attachment_path:
+        if attachment_report_file_id:
+            # The workbook lives in the database, so the email survives a server disk wipe.
+            attachments = [{
+                "report_file_id": str(attachment_report_file_id),
+                "filename": attachment_filename
+                or (os.path.basename(attachment_path) if attachment_path else "report.xlsx"),
+            }]
+        elif attachment_path:
             attachments = [{
                 "path": attachment_path,
                 "filename": attachment_filename or os.path.basename(attachment_path),

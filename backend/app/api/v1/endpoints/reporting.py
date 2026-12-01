@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -36,6 +36,7 @@ from app.services.report_dataset import build_report_dataset
 from app.services import report_generator as report_generator_module
 from app.services.report_generator import ExcelReportEngine
 from app.services.report_scheduler_service import ReportSchedulerService
+from app.services.report_storage import read_workbook
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -158,7 +159,7 @@ async def download_report_file(
     """
     stmt = (
         select(ReportFile)
-        .options(selectinload(ReportFile.report_job))
+        .options(selectinload(ReportFile.report_job), undefer(ReportFile.content))
         .where(ReportFile.id == file_id)
     )
     res = await db.execute(stmt)
@@ -180,7 +181,8 @@ async def download_report_file(
             detail="Access denied: You do not have permission to download this report",
         )
 
-    content = _read_saved_report(rep_file.storage_path)
+    # Stored in the database; the disk copy (if any) is only a fallback for older rows.
+    content = rep_file.content or _read_saved_report(rep_file.storage_path)
     if content is None:
         # The saved file is gone (the hosting disk is temporary and is wiped on restart/deploy,
         # and "Generate" archive rows never had a file). Rebuild the workbook for the same period.
@@ -256,10 +258,12 @@ async def _rebuild_report_workbook(db: AsyncSession, rep_file: ReportFile, org_i
         wifi_logs=dataset.wifi_logs,
         exceptions_data=dataset.exceptions_data,
     )
+    content = pathlib.Path(new_path).read_bytes()
     rep_file.storage_path = new_path
     rep_file.file_size_bytes = new_size
+    rep_file.content = content  # keep it in the database so the next download needs no rebuild
     await db.commit()
-    return pathlib.Path(new_path).read_bytes()
+    return content
 
 
 # ==========================================
@@ -648,6 +652,7 @@ async def manual_send_report(
             report_job_id=job.id,
             file_name=file_name,
             storage_path=file_path,
+            content=read_workbook(file_path),
             file_size_bytes=file_size,
             mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             expires_at=now + timedelta(days=90),
@@ -672,6 +677,7 @@ async def manual_send_report(
                     report_frequency=payload.report_type.value,
                     date_str=date_str,
                     attachment_path=file_path,
+                    attachment_report_file_id=file_id,
                     attachment_filename=file_name,
                     stats=stats,
                     resend_token=resend_token,
