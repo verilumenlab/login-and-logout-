@@ -65,8 +65,30 @@ from app.services.attendance_engine import (
     recalculate_attendance_day,
 )
 from app.services.location_verifier import verify_and_persist_location
+from app.services.presence_service import MAX_CLOCK_SKEW, MAX_EVENT_AGE
 
 router = APIRouter()
+
+
+def _checked_event_time(occurred_at: datetime | None, now: datetime) -> datetime:
+    """
+    Client clocks are trusted only within limits: no future times beyond small clock skew and
+    nothing older than the offline-sync window. Older corrections go through adjustments.
+    """
+    ts = ensure_utc(occurred_at) or now
+    if ts > now + MAX_CLOCK_SKEW:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Event time is in the future.")
+    if ts < now - MAX_EVENT_AGE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Event is older than 7 days. Please submit an attendance adjustment instead.",
+        )
+    return ts
+
+
+def _event_time_in_window(occurred_at: datetime, now: datetime) -> bool:
+    ts = ensure_utc(occurred_at) or now
+    return now - MAX_EVENT_AGE <= ts <= now + MAX_CLOCK_SKEW
 
 
 async def get_current_employee_profile(
@@ -99,7 +121,7 @@ async def clock_in(
     - Strictly never triggered automatically by OS login.
     """
     now = datetime.now(UTC)
-    event_timestamp = payload.occurred_at or now
+    event_timestamp = _checked_event_time(payload.occurred_at, now)
     sync_delay = max(0.0, (now - event_timestamp).total_seconds())
 
     # 1. Deduplication by client_event_id (Rule 7 & 8)
@@ -228,7 +250,7 @@ async def clock_out(
     - Strictly never triggered automatically by OS logout.
     """
     now = datetime.now(UTC)
-    event_timestamp = payload.occurred_at or now
+    event_timestamp = _checked_event_time(payload.occurred_at, now)
     sync_delay = max(0.0, (now - event_timestamp).total_seconds())
 
     # 1. Deduplication check
@@ -331,7 +353,7 @@ async def start_break(
 ) -> AttendanceBreak:
     """Begins a categorized break (Lunch, Coffee, Personal, Meeting)."""
     now = datetime.now(UTC)
-    event_timestamp = ensure_utc(payload.occurred_at) or now
+    event_timestamp = _checked_event_time(payload.occurred_at, now)
 
     # Find active attendance day
     stmt = (
@@ -397,7 +419,7 @@ async def end_break(
 ) -> AttendanceBreak:
     """Concludes the current ongoing break and recalculates break duration."""
     now = datetime.now(UTC)
-    event_timestamp = ensure_utc(payload.occurred_at) or now
+    event_timestamp = _checked_event_time(payload.occurred_at, now)
 
     stmt = (
         select(AttendanceBreak)
@@ -512,8 +534,13 @@ async def sync_offline_attendance(
 
     # Sort offline events chronologically
     sorted_items = sorted(payload.events, key=lambda x: x.occurred_at)
+    sync_now = datetime.now(UTC)
+    rejected_count = 0
 
     for item in sorted_items:
+        if not _event_time_in_window(item.occurred_at, sync_now):
+            rejected_count += 1
+            continue
         # Check duplicate (clock events on attendance_events; break starts on attendance_breaks)
         if item.action in ("BREAK_START", "BREAK_END"):
             brk_dup = await db.execute(
@@ -637,7 +664,10 @@ async def sync_offline_attendance(
         inserted_count=inserted_count,
         duplicate_count=duplicate_count,
         affected_work_dates=sorted(list(affected_dates)),
-        message=f"Processed offline sync: {inserted_count} inserted, {duplicate_count} deduplicated",
+        message=(
+            f"Processed offline sync: {inserted_count} inserted, {duplicate_count} deduplicated"
+            + (f", {rejected_count} rejected (outside the allowed time window)" if rejected_count else "")
+        ),
     )
 
 
@@ -919,6 +949,7 @@ async def review_attendance_adjustment(
             adjustment_id=adjustment_id,
             approver_user_id=current_user.id,
             is_approved=payload.is_approved,
+            organization_id=None if current_user.is_superuser else current_user.organization_id,
             review_notes=payload.review_notes,
         )
         return adj
@@ -944,6 +975,7 @@ async def admin_override_attendance_adjustment(
             adjustment_id=adjustment_id,
             approver_user_id=current_user.id,
             is_approved=payload.is_approved,
+            organization_id=None if current_user.is_superuser else current_user.organization_id,
             review_notes=f"[ADMIN_OVERRIDE by {current_user.email}]: {payload.review_notes}",
         )
         from app.models.auth import AuditLog

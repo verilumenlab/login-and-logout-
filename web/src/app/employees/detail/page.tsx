@@ -639,7 +639,7 @@ export default function EmployeeDetailsPage() {
                     </div>
                   ) : (
                     <span className="font-medium text-slate-500 block mt-0.5 text-xs">
-                      No admin-assigned password on file. Use Reset Password to set one you can view later.
+                      No admin-assigned password on file. A password you set stays visible here only until the employee first signs in; use Reset Password to issue a new one.
                     </span>
                   )}
                 </div>

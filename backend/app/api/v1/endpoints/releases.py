@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import ci_token_is_configured, settings
 from app.core.database import get_db
 from app.core.dependencies import require_role
 from app.models.auth import User
@@ -39,10 +39,13 @@ def _verify_ci_token(authorization: str | None) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing CI bearer token")
     token = authorization.split(" ", 1)[1].strip()
     expected = settings.RELEASE_CI_TOKEN
-    if not expected or expected.startswith("change-me"):
-        # Allow in development/test when token is placeholder and request matches placeholder
-        pass
-    if not secrets.compare_digest(token, expected):
+    if not ci_token_is_configured(expected):
+        # The placeholder is public in the repository: never accept it.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CI release uploads are disabled until RELEASE_CI_TOKEN is configured on the server.",
+        )
+    if not secrets.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid CI token")
 
 

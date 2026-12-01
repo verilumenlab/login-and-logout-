@@ -620,6 +620,8 @@ async def process_attendance_adjustment_review(
     approver_user_id: uuid.UUID,
     is_approved: bool,
     review_notes: str | None = None,
+    organization_id: uuid.UUID | None = None,
+    allow_self_review: bool = False,
 ) -> AttendanceAdjustment:
     """
     Executes HR/Manager review of an attendance manual adjustment request.
@@ -640,7 +642,11 @@ async def process_attendance_adjustment_review(
     res = await db.execute(stmt)
     adj = res.scalars().first()
 
-    if not adj:
+    if not adj or (
+        organization_id is not None
+        and adj.attendance_day is not None
+        and adj.attendance_day.organization_id != organization_id
+    ):
         raise ValueError(f"AttendanceAdjustment {adjustment_id} not found")
 
     if adj.status != AdjustmentStatus.PENDING:
@@ -651,6 +657,12 @@ async def process_attendance_adjustment_review(
         select(EmployeeProfile).where(EmployeeProfile.user_id == approver_user_id)
     )
     approver_prof = approver_prof_res.scalars().first()
+
+    if not allow_self_review and approver_prof is not None and approver_prof.id in (
+        adj.requester_id,
+        adj.attendance_day.employee_id if adj.attendance_day else None,
+    ):
+        raise ValueError("You cannot review your own attendance adjustment")
 
     now = datetime.now(UTC)
     adj.approver_id = approver_prof.id if approver_prof else None

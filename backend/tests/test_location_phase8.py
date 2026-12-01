@@ -34,6 +34,15 @@ from app.models.organization import Organization
 from app.services.location_verifier import calculate_haversine_distance
 
 
+@pytest.fixture(autouse=True)
+def _allow_fixed_historical_dates(monkeypatch):
+    """These scenarios use fixed November 2026 dates; widen the 7-day client-timestamp window for them."""
+    from app.api.v1.endpoints import attendance as attendance_endpoints
+
+    monkeypatch.setattr(attendance_endpoints, "MAX_EVENT_AGE", timedelta(days=3650))
+
+
+
 @pytest.fixture
 async def setup_location_env(db_session: AsyncSession):
     """Sets up an organization, admin, employee, standard office, geofence, and Wi-Fi networks."""

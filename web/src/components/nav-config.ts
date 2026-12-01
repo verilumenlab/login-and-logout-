@@ -76,4 +76,4 @@ export function canAccess(role: UserRole, pathname: string): boolean {
   );
 }
 
-export const PUBLIC_PATHS = ['/login'];
+export const PUBLIC_PATHS = ['/login', '/reset-password'];

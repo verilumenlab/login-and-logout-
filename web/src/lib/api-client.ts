@@ -834,7 +834,8 @@ export class ApiClient {
     return this.request<{ message: string }>('/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify({
-        email: email.trim(),
+        // Email is needed for a 6-digit OTP; a reset link's token works on its own.
+        ...(email.trim() ? { email: email.trim() } : {}),
         token_or_otp: tokenOrOtp.trim(),
         new_password: newPassword,
       }),
@@ -842,13 +843,20 @@ export class ApiClient {
   }
 
   async changePassword(currentPassword: string, newPassword: string): Promise<{ message: string }> {
-    return this.request<{ message: string }>('/auth/change-password', {
-      method: 'POST',
-      body: JSON.stringify({
-        current_password: currentPassword,
-        new_password: newPassword,
-      }),
-    });
+    const data = await this.request<{ message: string; access_token?: string; refresh_token?: string }>(
+      '/auth/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      }
+    );
+    // Old sessions end on a password change; keep this browser signed in with the new pair.
+    if (data.access_token) this.setToken(data.access_token);
+    if (data.refresh_token) this.setRefreshToken(data.refresh_token);
+    return { message: data.message };
   }
 
   // --- Employee presence (login & logout board) ---

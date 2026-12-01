@@ -53,6 +53,15 @@ from app.services.attendance_engine import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _allow_fixed_historical_dates(monkeypatch):
+    """These scenarios use fixed November 2026 dates; widen the 7-day client-timestamp window for them."""
+    from app.api.v1.endpoints import attendance as attendance_endpoints
+
+    monkeypatch.setattr(attendance_endpoints, "MAX_EVENT_AGE", timedelta(days=3650))
+
+
+
 @pytest.fixture
 async def setup_attendance_env(db_session: AsyncSession):
     """Initializes organization, system roles, work schedules, and employee personnel for Phase 07."""

@@ -628,8 +628,30 @@ async def approve_leave_request_legacy(
     if not leave:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leave request not found")
 
+    # Same rules as the multi-tier review endpoints: nobody approves their own leave.
+    if current_user.employee_profile and leave.employee_id == current_user.employee_profile.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot approve your own leave request.",
+        )
+
+    status_now = leave.status.value if hasattr(leave.status, "value") else str(leave.status)
+    if status_now not in ("PENDING", "APPROVED"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only pending leave requests can be approved (this one is {status_now.lower()}).",
+        )
+
     user_role = current_user.role.name.strip().lower() if current_user.role else ""
-    is_admin_or_hr = current_user.is_superuser or any(r in user_role for r in ["admin", "super administrator", "hr"])
+    is_admin_or_hr = current_user.is_superuser or user_role in {
+        "admin",
+        "administrator",
+        "super admin",
+        "super administrator",
+        "hr",
+        "hr manager",
+        "human resources",
+    }
 
     # Check manager hierarchy if user is a manager (and not admin or HR)
     if not is_admin_or_hr:
