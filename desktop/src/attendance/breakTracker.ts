@@ -31,7 +31,7 @@ const MAX_QUEUE = 500;
 const MAX_BATCH = 100;
 
 /** Idle seconds before an AUTO_IDLE break starts. */
-export const IDLE_BREAK_START_SECONDS = 10 * 60;
+export const IDLE_BREAK_START_SECONDS = 30 * 60;
 /** Idle must fall below this to end an AUTO_IDLE break. */
 export const IDLE_BREAK_END_SECONDS = 60;
 const LUNCH_WINDOW_START_HOUR = 12;
