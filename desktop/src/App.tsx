@@ -123,8 +123,8 @@ export default function App() {
     setPendingAppSignOut(alsoSignOutApp);
     setWorkdayCheck({ kind: 'early_logout', openedAt, workedMinutes: worked });
     void showDesktopNotification(
-      'WorkPulse — Early logout',
-      'You have not completed 9 working hours. Confirm continue working or logout within 10 minutes.'
+      'Early logout',
+      'You have not completed 9 working hours. Confirm continue working or logout within 60 minutes.'
     );
   }, []);
 
