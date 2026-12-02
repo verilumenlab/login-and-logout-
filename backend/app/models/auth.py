@@ -95,6 +95,9 @@ class User(Base, UUIDMixin, TenantMixin, TimestampMixin):
     # changes their own password via self-service reset — login still uses hashed_password only.
     admin_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     admin_password_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Access tokens issued before this moment are rejected (password change/reset, deactivation,
+    # login email change). Refresh tokens are revoked separately.
+    tokens_invalid_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     role_id: Mapped[uuid.UUID] = mapped_column(
         sa.UUID(as_uuid=True),
         ForeignKey("roles.id", ondelete="RESTRICT"),

@@ -208,3 +208,14 @@ def run_single_schedule(
         logger.exception("Single schedule task failed: %s", exc)
         raise self.retry(exc=exc, countdown=30 * (2 ** self.request.retries))
 
+
+@celery_app.task(name="tasks.reporting.release_expired_report_content")
+def release_expired_report_content() -> dict[str, Any]:
+    """Frees database space by dropping the stored bytes of expired report workbooks."""
+    from app.services.report_storage import release_expired_report_content as _release
+
+    async def _execute():
+        async with AsyncSessionLocal() as db:
+            return {"status": "success", "released": await _release(db)}
+
+    return run_async(_execute())

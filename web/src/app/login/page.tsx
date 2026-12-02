@@ -35,6 +35,18 @@ export default function LoginPage() {
   const [newPassword, setNewPassword] = useState('');
   const [server, setServer] = useState<'checking' | 'online' | 'offline'>('checking');
 
+  // Arriving from a password-reset email link: open the reset form with the token filled in,
+  // then drop the token from the address bar so it does not stay in browser history.
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get('reset_token');
+    if (token) {
+      setOtp(token);
+      setMode('reset');
+      setInfo('Choose a new password to finish resetting your account.');
+      window.history.replaceState(null, '', '/login');
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     apiClient.isServerReachable().then((ok) => {

@@ -40,6 +40,11 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.reporting.run_monthly_reports",
         "schedule": crontab(day_of_month=1, hour=6, minute=0),  # 1st of month at 06:00
     },
+    # Report workbooks are stored in the database; drop the bytes once they expire (90 days).
+    "report-content-retention": {
+        "task": "tasks.reporting.release_expired_report_content",
+        "schedule": crontab(hour=3, minute=15),
+    },
     "scheduler-missed-recovery": {
         "task": "tasks.reporting.check_missed_executions",
         "schedule": crontab(minute="*/30"),  # Every 30 mins recovery check

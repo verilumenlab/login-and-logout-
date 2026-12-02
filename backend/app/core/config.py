@@ -15,6 +15,30 @@ def _with_driver(url: str, driver: str) -> str:
     return url
 
 
+def _asyncpg_url(url: str) -> str:
+    """
+    Hosted Postgres URLs (Neon, Render) carry libpq options such as ?sslmode=require&channel_binding=require.
+    asyncpg rejects those keywords, so translate them: TLS becomes ssl=require and libpq-only options are dropped.
+    Behind Neon's PgBouncer pooler (-pooler host) asyncpg's statement cache must be off.
+    """
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(url)
+    query = dict(parsed.query)
+    sslmode = query.pop("sslmode", None)
+    query.pop("channel_binding", None)
+    if sslmode and sslmode != "disable" and "ssl" not in query:
+        query["ssl"] = "require"
+    if parsed.host and "-pooler" in parsed.host:
+        query.setdefault("prepared_statement_cache_size", "0")
+    return parsed.set(query=query).render_as_string(hide_password=False)
+
+
+def ci_token_is_configured(token: str | None) -> bool:
+    """The release CI token must be set and must not be the placeholder shipped in this repo."""
+    return bool(token) and len(token) >= 32 and not token.startswith("change-me")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
@@ -28,7 +52,7 @@ class Settings(BaseSettings):
     VERSION: str = "0.1.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
 
     # Security
     SECRET_KEY: str = "default-insecure-secret-key-change-me-in-production-min-32-chars"
@@ -43,6 +67,8 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_DB: str = "attendance_db"
     DATABASE_URL: str | None = None
+    # Neon deploy writes the direct (non-pooler) URL here; prefer it for Alembic/sync.
+    DATABASE_URL_UNPOOLED: str | None = None
     SYNC_DATABASE_URL: str | None = None
 
     DB_POOL_SIZE: int = 10
@@ -119,19 +145,38 @@ class Settings(BaseSettings):
                 pass
         return v if isinstance(v, list) else []
 
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() in {"production", "prod", "staging"}
+
+    def assert_production_secrets(self) -> None:
+        """Refuse to run a deployed environment with secrets that are published in this repo."""
+        if not self.is_production():
+            return
+        problems: list[str] = []
+        if len(self.SECRET_KEY) < 32 or self.SECRET_KEY.startswith(("default-insecure", "change-this")):
+            problems.append("SECRET_KEY")
+        # A missing RELEASE_CI_TOKEN does not block startup: CI release uploads are refused instead.
+        if problems:
+            raise RuntimeError(
+                f"Refusing to start in {self.ENVIRONMENT}: set a strong, unique value for {', '.join(problems)}."
+            )
+
     def get_async_database_url(self) -> str:
         """Returns the async database URL, defaulting to postgresql+asyncpg or sqlite+aiosqlite."""
         if self.DATABASE_URL:
-            return _with_driver(self.DATABASE_URL, "asyncpg")
+            url = _with_driver(self.DATABASE_URL, "asyncpg")
+            return _asyncpg_url(url) if url.startswith("postgresql+asyncpg://") else url
         return (
             f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@"
             f"{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
 
     def get_sync_database_url(self) -> str:
-        """Returns sync database URL for migrations."""
+        """Returns sync database URL for migrations (prefer Neon direct / unpooled)."""
         if self.SYNC_DATABASE_URL:
             return self.SYNC_DATABASE_URL
+        if self.DATABASE_URL_UNPOOLED:
+            return _with_driver(self.DATABASE_URL_UNPOOLED, "psycopg2")
         if self.DATABASE_URL and self.DATABASE_URL.startswith("sqlite"):
             return self.DATABASE_URL.replace("sqlite+aiosqlite://", "sqlite://")
         if self.DATABASE_URL:

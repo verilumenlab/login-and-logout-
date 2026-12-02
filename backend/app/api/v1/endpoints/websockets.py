@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import AsyncSessionLocal
-from app.core.security import decode_access_token
+from app.core.security import access_token_is_revoked, decode_access_token
 from app.models.auth import Role, RolePermission, User
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ async def _authenticate_ws(websocket: WebSocket) -> User | None:
         )
         res = await session.execute(stmt)
         user = res.scalars().first()
-        if not user or not user.is_active:
+        if not user or not user.is_active or access_token_is_revoked(user, payload):
             return None
         return user
 

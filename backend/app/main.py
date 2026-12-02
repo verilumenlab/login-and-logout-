@@ -71,12 +71,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await close_redis_client()
 
 
+settings.assert_production_secrets()
+
+# Interactive API docs are for development only.
+_expose_docs = not settings.is_production()
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    docs_url=f"{settings.API_V1_STR}/docs",
-    redoc_url=f"{settings.API_V1_STR}/redoc",
+    openapi_url=f"{settings.API_V1_STR}/openapi.json" if _expose_docs else None,
+    docs_url=f"{settings.API_V1_STR}/docs" if _expose_docs else None,
+    redoc_url=f"{settings.API_V1_STR}/redoc" if _expose_docs else None,
     lifespan=lifespan,
 )
 

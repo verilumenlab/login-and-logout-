@@ -357,13 +357,11 @@ def calculate_daily_attendance(
         if not b.is_paid:
             total_unpaid_break_minutes += dur
 
-    # 6. Working minutes = full login→logout span. Breaks are tracked for display only
-    # (count + duration) and are NOT subtracted from worked hours.
-    total_work_minutes = max(0, paired_minutes)
+    # 6. Working minutes = login→logout span minus break time.
+    total_work_minutes = max(0, paired_minutes - total_break_minutes)
     if total_break_minutes > 0:
         notes.append(
-            f"Breaks recorded: {len(sorted_breaks)} · {total_break_minutes}m "
-            "(shown separately; not deducted from worked time)"
+            f"Breaks recorded: {len(sorted_breaks)} · {total_break_minutes}m (deducted from worked time)"
         )
     is_missing_checkout = False
 
@@ -620,6 +618,8 @@ async def process_attendance_adjustment_review(
     approver_user_id: uuid.UUID,
     is_approved: bool,
     review_notes: str | None = None,
+    organization_id: uuid.UUID | None = None,
+    allow_self_review: bool = False,
 ) -> AttendanceAdjustment:
     """
     Executes HR/Manager review of an attendance manual adjustment request.
@@ -640,7 +640,11 @@ async def process_attendance_adjustment_review(
     res = await db.execute(stmt)
     adj = res.scalars().first()
 
-    if not adj:
+    if not adj or (
+        organization_id is not None
+        and adj.attendance_day is not None
+        and adj.attendance_day.organization_id != organization_id
+    ):
         raise ValueError(f"AttendanceAdjustment {adjustment_id} not found")
 
     if adj.status != AdjustmentStatus.PENDING:
@@ -651,6 +655,12 @@ async def process_attendance_adjustment_review(
         select(EmployeeProfile).where(EmployeeProfile.user_id == approver_user_id)
     )
     approver_prof = approver_prof_res.scalars().first()
+
+    if not allow_self_review and approver_prof is not None and approver_prof.id in (
+        adj.requester_id,
+        adj.attendance_day.employee_id if adj.attendance_day else None,
+    ):
+        raise ValueError("You cannot review your own attendance adjustment")
 
     now = datetime.now(UTC)
     adj.approver_id = approver_prof.id if approver_prof else None

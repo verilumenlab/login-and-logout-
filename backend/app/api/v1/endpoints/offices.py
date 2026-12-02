@@ -220,7 +220,7 @@ async def update_office(
     return office
 
 
-@router.delete("/{office_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{office_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def delete_office(
     office_id: uuid.UUID,
     current_user: Annotated[User, Depends(require_role(["Admin", "Super Admin"]))],
@@ -299,7 +299,7 @@ async def add_geofence(
     return geofence
 
 
-@router.delete("/{office_id}/geofences/{geofence_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{office_id}/geofences/{geofence_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def delete_geofence(
     office_id: uuid.UUID,
     geofence_id: uuid.UUID,
@@ -361,7 +361,7 @@ async def add_network(
     return network
 
 
-@router.delete("/{office_id}/networks/{network_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{office_id}/networks/{network_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def delete_network(
     office_id: uuid.UUID,
     network_id: uuid.UUID,

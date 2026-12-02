@@ -2,7 +2,9 @@
 Organization office-day policy (Asia/Kolkata).
 
 Office hours: 09:30 – 18:30.
-Every employee must complete 9 hours from their actual login time.
+Every employee must complete 9 hours from their actual login time (desktop counts
+from max(login, 09:30) so night use does not end the day mid-morning).
+- Night / overnight sessions must end for the office morning — employee presses Login again.
 - At 9h: ask if still working; confirm → +10 minutes; no reply in 10 min → auto logout.
 - Logout attempt before 9h: confirm continue vs logout; no reply in 10 min → auto logout.
 """

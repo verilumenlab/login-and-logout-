@@ -20,12 +20,18 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.dependencies import (
+    ROLE_ALIASES,
     check_employee_record_access,
     get_current_active_user,
     require_role,
 )
 from app.core.file_security import sanitize_filename, validate_file_content
-from app.core.security import decrypt_admin_password, get_password_hash, store_admin_visible_password
+from app.core.security import (
+    decrypt_admin_password,
+    get_password_hash,
+    invalidate_user_access_tokens,
+    store_admin_visible_password,
+)
 from app.models.auth import AuditLog, RefreshToken, Role, User
 from app.models.department import Department
 from app.models.employee import EmployeeProfile, EmploymentStatus, ManagerAssignment
@@ -95,6 +101,26 @@ def _ensure_can_grant(current_user: User, role_name: str | None) -> None:
         )
 
 
+async def _ensure_can_manage_account(db: AsyncSession, current_user: User, target_user: User | None) -> None:
+    """
+    Changing another person's login email, activation or existence is limited to people of at
+    least the same rank. Otherwise HR / a manager could repoint an administrator's login email to
+    an address they control and take the account over through password reset.
+    """
+    if target_user is None or target_user.id == current_user.id:
+        return
+    if target_user.is_superuser and not current_user.is_superuser:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a System Administrator can do this.")
+    target_role = None
+    if target_user.role_id:
+        target_role = await db.scalar(select(Role.name).where(Role.id == target_user.role_id))
+    if _role_rank(target_role) > _actor_rank(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Only an administrator can change the login, status or account of a '{target_role}'.",
+        )
+
+
 def _ensure_can_view_employee(current_user: User, emp: EmployeeProfile) -> None:
     """Non-superusers cannot see the bootstrap System Administrator (is_superuser) profile."""
     if emp.user and emp.user.is_superuser and not current_user.is_superuser:
@@ -126,6 +152,14 @@ async def _require_assignable_person(
             detail="System Administrator cannot be assigned as a manager or HR representative.",
         )
     return person
+
+
+def _can_browse_directory(current_user: User) -> bool:
+    """Managers, HR and admins see the organization directory; employees see only themselves."""
+    if current_user.is_superuser:
+        return True
+    role = (current_user.role.name if current_user.role else "").strip().lower()
+    return role in ROLE_ALIASES["manager"]
 
 
 def _actor_is_admin(current_user: User) -> bool:
@@ -289,6 +323,11 @@ async def list_employees(
         .join(User, User.id == EmployeeProfile.user_id)
         .where(EmployeeProfile.organization_id == current_user.organization_id)
     )
+
+    if not _can_browse_directory(current_user):
+        own_id = current_user.employee_profile.id if current_user.employee_profile else None
+        base_query = base_query.where(EmployeeProfile.id == own_id)
+        count_query = count_query.where(EmployeeProfile.id == own_id)
 
     # Hide System Administrator (is_superuser) from everyone except other superusers.
     if not current_user.is_superuser:
@@ -596,6 +635,8 @@ async def get_employee_details(
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     _ensure_can_view_employee(current_user, emp)
+    if not _can_browse_directory(current_user) and emp.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
 
     return await _resolve_employee_response(
         emp, db, include_admin_password=_actor_is_admin(current_user)
@@ -657,6 +698,7 @@ async def update_employee(
     if payload.email is not None and emp.user:
         new_email = str(payload.email).strip().lower()
         if new_email != (emp.user.email or "").strip().lower():
+            await _ensure_can_manage_account(db, current_user, emp.user)
             email_taken = await db.scalar(
                 select(User.id).where(
                     User.organization_id == current_user.organization_id,
@@ -678,6 +720,7 @@ async def update_employee(
                     .where(RefreshToken.user_id == emp.user.id, RefreshToken.is_revoked.is_(False))
                     .values(is_revoked=True, revoked_at=datetime.now(UTC), revocation_reason="Login email changed")
                 )
+                invalidate_user_access_tokens(emp.user)
 
     # 2. Personal & Job Details
     if payload.first_name is not None and payload.first_name.strip() != emp.first_name:
@@ -747,6 +790,7 @@ async def update_employee(
         emp.termination_date = payload.termination_date
 
     if payload.employment_status is not None and payload.employment_status != emp.employment_status:
+        await _ensure_can_manage_account(db, current_user, emp.user)
         diff["employment_status"] = {"old": emp.employment_status, "new": payload.employment_status}
         emp.employment_status = payload.employment_status
 
@@ -795,6 +839,7 @@ async def update_employee(
     # 8. User Activation State Toggle
     if payload.is_active is not None and emp.user:
         if payload.is_active != emp.user.is_active:
+            await _ensure_can_manage_account(db, current_user, emp.user)
             diff["is_active"] = {"old": emp.user.is_active, "new": payload.is_active}
             emp.user.is_active = payload.is_active
             if not payload.is_active:
@@ -804,6 +849,7 @@ async def update_employee(
                     .where(RefreshToken.user_id == emp.user.id, RefreshToken.is_revoked.is_(False))
                     .values(is_revoked=True, revoked_at=datetime.now(UTC), revocation_reason="Employee deactivated")
                 )
+                invalidate_user_access_tokens(emp.user)
 
     # 9. Portal / Desktop Role
     if payload.role_name is not None and emp.user:
@@ -875,6 +921,7 @@ async def toggle_employee_status(
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     _ensure_can_view_employee(current_user, emp)
+    await _ensure_can_manage_account(db, current_user, emp.user)
 
     if emp.user:
         emp.user.is_active = is_active
@@ -884,6 +931,7 @@ async def toggle_employee_status(
                 .where(RefreshToken.user_id == emp.user.id, RefreshToken.is_revoked.is_(False))
                 .values(is_revoked=True, revoked_at=datetime.now(UTC), revocation_reason="Deactivated by administrator")
             )
+            invalidate_user_access_tokens(emp.user)
 
     emp.employment_status = EmploymentStatus.ACTIVE if is_active else EmploymentStatus.TERMINATED
 
@@ -933,6 +981,9 @@ async def delete_employee(
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     _ensure_can_view_employee(current_user, emp)
+    if emp.user and emp.user.id == current_user.id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot delete your own account.")
+    await _ensure_can_manage_account(db, current_user, emp.user)
 
     user_to_delete = emp.user
     emp_name = f"{emp.first_name} {emp.last_name}"
@@ -1275,6 +1326,7 @@ async def reset_employee_password(
     )
     emp.user.hashed_password = get_password_hash(temp_pwd)
     store_admin_visible_password(emp.user, temp_pwd)
+    invalidate_user_access_tokens(emp.user)
 
     # Invalidate active refresh tokens
     await db.execute(

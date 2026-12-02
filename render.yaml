@@ -26,10 +26,14 @@ services:
         value: "false"
       - key: SECRET_KEY
         generateValue: true
+      # Bearer token for the /releases/*/ci-* endpoints (no workflow calls them yet). Those endpoints
+      # answer 503 until this is set to a random value of at least 32 characters.
+      - key: RELEASE_CI_TOKEN
+        sync: false
+      # Neon Postgres. Paste the DIRECT connection string (host without "-pooler"), e.g.
+      # postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
       - key: DATABASE_URL
-        fromDatabase:
-          name: workpulse-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -96,6 +100,8 @@ services:
     maxmemoryPolicy: noeviction
     ipAllowList: [] # internal connections only
 
+# Old Render database. The app now uses Neon (DATABASE_URL above). After the data has been copied
+# to Neon (see docs/NEON_MIGRATION.md), delete this block and the database in the Render dashboard.
 databases:
   - name: workpulse-db
     plan: free

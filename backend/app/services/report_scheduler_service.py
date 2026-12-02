@@ -32,6 +32,7 @@ from app.models.organization import Organization
 from app.models.reporting import ReportFile, ReportJob, ReportSchedule, ReportStatus, ReportType
 from app.services.email_service import EmailService
 from app.services.report_dataset import ReportDataset, build_report_dataset
+from app.services.report_storage import read_workbook
 from app.services.report_generator import ExcelReportEngine
 
 logger = logging.getLogger(__name__)
@@ -336,6 +337,7 @@ class ReportSchedulerService:
                 employee_id=None,
                 file_name=hr_fname,
                 storage_path=hr_path,
+                content=read_workbook(hr_path),
                 file_size_bytes=hr_size,
                 mime_type=XLSX_MIME,
                 expires_at=now + timedelta(days=90),
@@ -360,6 +362,7 @@ class ReportSchedulerService:
                         employee_id=mgr.id,
                         file_name=m_fname,
                         storage_path=m_path,
+                        content=read_workbook(m_path),
                         file_size_bytes=m_size,
                         mime_type=XLSX_MIME,
                         expires_at=now + timedelta(days=90),
@@ -387,6 +390,7 @@ class ReportSchedulerService:
                             employee_id=uuid.UUID(emp_info["id"]),
                             file_name=i_fname,
                             storage_path=i_path,
+                            content=read_workbook(i_path),
                             file_size_bytes=i_size,
                             mime_type=XLSX_MIME,
                             expires_at=now + timedelta(days=90),
@@ -423,6 +427,7 @@ class ReportSchedulerService:
                         date_str=date_str,
                         stats=org_stats,
                         attachment_path=hr_file.storage_path,
+                        attachment_report_file_id=hr_file.id,
                         attachment_filename=hr_file.file_name,
                     )
 
@@ -460,6 +465,7 @@ class ReportSchedulerService:
                             date_str=date_str,
                             stats=team.stats(f"Team of {mgr.first_name} {mgr.last_name}"),
                             attachment_path=m_file.storage_path,
+                            attachment_report_file_id=m_file.id,
                             attachment_filename=m_file.file_name,
                         )
 

@@ -211,13 +211,19 @@ export async function resetPasswordWithOtp(
 }
 
 export async function changePassword(currentPassword: string, newPassword: string): Promise<string> {
-  const data = await request<{ message?: string }>('/auth/change-password', {
-    method: 'POST',
-    body: JSON.stringify({
-      current_password: currentPassword,
-      new_password: newPassword,
-    }),
-  });
+  const data = await request<{ message?: string; access_token?: string; refresh_token?: string }>(
+    '/auth/change-password',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    }
+  );
+  // The server ends every old session on a password change and returns a new one for this device.
+  if (data.access_token) await saveSecureToken('access_token', data.access_token);
+  if (data.refresh_token) await saveSecureToken('refresh_token', data.refresh_token);
   return data.message || 'Password changed successfully.';
 }
 

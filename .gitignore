@@ -4,6 +4,10 @@
 .env.*.local
 *.env
 
+# Database dumps (contain all employee data)
+*.dump
+workpulse.dump
+
 # Python
 __pycache__/
 *.py[cod]
@@ -83,3 +87,7 @@ desktop/dist-standalone/
 desktop/.env.production
 desktop/[0-9][0-9][0-9][0-9]
 backend/storage/
+.neon
+uvicorn-*.log
+uvicorn-err.log
+uvicorn-out.log

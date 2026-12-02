@@ -53,6 +53,15 @@ from app.services.attendance_engine import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _allow_fixed_historical_dates(monkeypatch):
+    """These scenarios use fixed November 2026 dates; widen the 7-day client-timestamp window for them."""
+    from app.api.v1.endpoints import attendance as attendance_endpoints
+
+    monkeypatch.setattr(attendance_endpoints, "MAX_EVENT_AGE", timedelta(days=3650))
+
+
+
 @pytest.fixture
 async def setup_attendance_env(db_session: AsyncSession):
     """Initializes organization, system roles, work schedules, and employee personnel for Phase 07."""
@@ -336,8 +345,8 @@ async def test_breaks_lifecycle_and_net_duration(client: AsyncClient, setup_atte
         headers=headers,
     )
     out_data = out_resp.json()
-    assert out_data["total_break_minutes"] == 60  # 45m lunch + 15m coffee (display only)
-    assert out_data["total_work_minutes"] == 480  # full login→logout; breaks not subtracted
+    assert out_data["total_break_minutes"] == 60  # 45m lunch + 15m coffee
+    assert out_data["total_work_minutes"] == 420  # 8h login→logout minus 60m of breaks
 
 
 # ============================================================================

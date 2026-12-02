@@ -6,19 +6,18 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from datetime import UTC, datetime
-
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import decode_access_token
+from app.core.security import access_token_is_revoked, decode_access_token
 from app.models.auth import RefreshToken, Role, RolePermission, User
 from app.models.device import Device
 from app.models.employee import EmployeeProfile
@@ -159,6 +158,9 @@ async def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is deactivated",
         )
+
+    if access_token_is_revoked(user, payload):
+        raise credentials_exception
 
     # Enforce workstation blocks for desktop sessions (JWT claim and/or header).
     jwt_device_id: uuid.UUID | None = None

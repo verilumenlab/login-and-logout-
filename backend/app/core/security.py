@@ -67,11 +67,31 @@ def create_access_token(
     else:
         expire = datetime.now(UTC) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    to_encode: dict[str, Any] = {"sub": str(subject), "exp": expire}
+    # iat is kept as a float so a token issued right after a password change is not mistaken
+    # for one issued before it (see access_token_is_revoked).
+    to_encode: dict[str, Any] = {"sub": str(subject), "exp": expire, "iat": datetime.now(UTC).timestamp()}
     if extra_claims:
         to_encode.update(extra_claims)
 
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def invalidate_user_access_tokens(user: Any, when: datetime | None = None) -> None:
+    """Make every access token already issued to this user stop working."""
+    user.tokens_invalid_before = when or datetime.now(UTC)
+
+
+def access_token_is_revoked(user: Any, payload: dict[str, Any]) -> bool:
+    """True when the token was issued before the user's last password change / deactivation."""
+    cutoff = getattr(user, "tokens_invalid_before", None)
+    if cutoff is None:
+        return False
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=UTC)
+    issued_at = payload.get("iat")
+    if not isinstance(issued_at, (int, float)):
+        return True  # tokens from before iat was added are treated as old
+    return float(issued_at) < cutoff.timestamp()
 
 
 def decode_access_token(token: str) -> dict[str, Any] | None:

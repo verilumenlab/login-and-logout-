@@ -1,12 +1,15 @@
 /**
  * Office day policy (mirrors backend office_policy):
- * - Actual login time recorded; 9h required from that login
+ * - Actual login time recorded; 9h required from that login (not before office start 09:30)
+ * - Night / overnight use must end before the office morning — employee Login again to start the day
  * - At 9h: ask still working? Yes → +10 min then auto logout; no reply 10 min → logout
  * - Logout before 9h: confirm continue vs logout; no reply 10 min → logout
  */
 
 export const OFFICE_START_MINUTES = 9 * 60 + 30;
 export const OFFICE_END_MINUTES = 18 * 60 + 30;
+/** Local times before this count as night office use (not the morning work start). */
+export const NIGHT_SESSION_END_MINUTES = 6 * 60;
 export const EXPECTED_WORK_MINUTES = 9 * 60;
 export const EARLY_BAND_MINUTES = 7 * 60;
 export const RESPONSE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -20,6 +23,7 @@ export type WorkdayLogoutReason =
   | 'nine_hour_no_response'
   | 'nine_hour_extension_ended'
   | 'nine_hour_manual'
+  | 'overnight_new_day'
   | 'eod_idle'
   | 'eod_sleep'
   | 'eod_shutdown';
@@ -48,17 +52,31 @@ function workStartKey(date = localDateKey()): string {
   return `${WORK_START_KEY_PREFIX}${date}`;
 }
 
-export function syncWorkStart(iso: string | Date): void {
-  const next = typeof iso === 'string' ? iso : iso.toISOString();
-  const key = workStartKey();
+export function syncWorkStart(iso: string | Date, opts?: { force?: boolean }): void {
+  const nextDate = typeof iso === 'string' ? new Date(iso) : iso;
+  if (!Number.isFinite(nextDate.getTime())) return;
+  const now = new Date();
+  // After office morning begins, ignore overnight first_login seeds (e.g. 12:44 AM)
+  // so a fresh Login can own today's 9h clock.
+  if (!opts?.force) {
+    const startMins = nextDate.getHours() * 60 + nextDate.getMinutes();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    if (
+      localDateKey(nextDate) !== localDateKey(now) ||
+      (startMins < NIGHT_SESSION_END_MINUTES && nowMins >= OFFICE_START_MINUTES)
+    ) {
+      return;
+    }
+  }
+  const next = nextDate.toISOString();
+  const key = workStartKey(localDateKey(now));
   const prev = localStorage.getItem(key);
-  if (!prev || new Date(next).getTime() < new Date(prev).getTime()) {
+  if (opts?.force || !prev || new Date(next).getTime() < new Date(prev).getTime()) {
     localStorage.setItem(key, next);
   }
 }
 
-export function clearWorkdaySession(): void {
-  const date = localDateKey();
+function clearWorkdayKeysForDate(date: string): void {
   localStorage.removeItem(workStartKey(date));
   localStorage.removeItem(`${NINE_CONFIRMED_KEY}${date}`);
   localStorage.removeItem(`${NINE_PROMPT_KEY}${date}`);
@@ -66,23 +84,90 @@ export function clearWorkdaySession(): void {
   localStorage.removeItem(`${EARLY_PROMPT_KEY}${date}`);
 }
 
-export function getWorkStartMs(): number | null {
-  const raw = localStorage.getItem(workStartKey());
+export function clearWorkdaySession(): void {
+  const today = localDateKey();
+  clearWorkdayKeysForDate(today);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  clearWorkdayKeysForDate(localDateKey(yesterday));
+}
+
+function readWorkStartMsForDate(date: string): number | null {
+  const raw = localStorage.getItem(workStartKey(date));
   if (!raw) return null;
   const ms = new Date(raw).getTime();
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** Today's work start, or yesterday's if the session crossed midnight. */
+export function getWorkStartMs(now = new Date()): number | null {
+  const today = readWorkStartMsForDate(localDateKey(now));
+  if (today != null) return today;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  return readWorkStartMsForDate(localDateKey(yesterday));
+}
+
+/**
+ * Effective start for the 9h office-day policy: actual login, but never before today's 09:30.
+ * Night logins (e.g. 12:44 AM) still record on the board; the day-end check waits for office hours.
+ */
+export function policyWorkStartMs(now = new Date()): number | null {
+  const start = getWorkStartMs(now);
+  if (start == null) return null;
+  // Policy minutes only apply once we are on today's office day session.
+  if (localDateKey(new Date(start)) !== localDateKey(now)) {
+    return null;
+  }
+  const dayStart = new Date(now);
+  dayStart.setHours(0, 0, 0, 0);
+  const officeStart = new Date(now);
+  officeStart.setHours(Math.floor(OFFICE_START_MINUTES / 60), OFFICE_START_MINUTES % 60, 0, 0);
+  const clipped = Math.max(start, dayStart.getTime());
+  if (clipped < officeStart.getTime()) {
+    return officeStart.getTime();
+  }
+  return clipped;
+}
+
 export function workedMinutesNow(now = Date.now()): number {
-  const start = getWorkStartMs();
+  const start = policyWorkStartMs(new Date(now));
   if (start == null) return 0;
-  const dayStart = new Date();
+  const dayStart = new Date(now);
   dayStart.setHours(0, 0, 0, 0);
   const dayEnd = new Date(dayStart);
   dayEnd.setDate(dayEnd.getDate() + 1);
-  const clippedStart = Math.max(start, dayStart.getTime());
   const clippedEnd = Math.min(now, dayEnd.getTime());
-  return Math.max(0, Math.floor((clippedEnd - clippedStart) / 60000));
+  return Math.max(0, Math.floor((clippedEnd - start) / 60000));
+}
+
+/**
+ * Night/overnight session must close so morning starts with an explicit Login:
+ * - Persisted login date is not today, or
+ * - Work start is on a previous calendar day, or
+ * - Work started before 06:00 today and local time is at/after office start (09:30)
+ */
+export function shouldRequireMorningLogin(
+  now = new Date(),
+  persistedLoginDateKey: string | null = null
+): boolean {
+  const today = localDateKey(now);
+  if (persistedLoginDateKey && persistedLoginDateKey !== today) {
+    return true;
+  }
+  const start = getWorkStartMs(now);
+  if (start == null) return false;
+  const startDate = new Date(start);
+  if (localDateKey(startDate) !== today) {
+    return true;
+  }
+  const startMins = startDate.getHours() * 60 + startDate.getMinutes();
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  return startMins < NIGHT_SESSION_END_MINUTES && nowMins >= OFFICE_START_MINUTES;
+}
+
+export function todayDateKey(now = new Date()): string {
+  return localDateKey(now);
 }
 
 export function hasCompletedNineHours(workedMinutes = workedMinutesNow()): boolean {
@@ -175,6 +260,8 @@ export function buildLogoutDetail(reason: WorkdayLogoutReason, workedMinutes: nu
       return `WORKDAY|COMPLETED_9H|EXTENSION_ENDED|${mins} — Auto-logout: 10-minute extension after 9 hours ended`;
     case 'nine_hour_manual':
       return `WORKDAY|COMPLETED_9H|CONFIRMED|${mins} — Logged out after completing 9 hours`;
+    case 'overnight_new_day':
+      return `WORKDAY|OVERNIGHT|NEW_DAY|${mins} — Night session ended — Login again to start the office day`;
     case 'eod_idle':
       return `WORKDAY|AUTO_LOGOUT|EOD_IDLE|${mins} — Auto-logout at 6:30 PM — laptop idle`;
     case 'eod_sleep':
@@ -198,6 +285,8 @@ export function logoutNotice(reason: WorkdayLogoutReason): string {
       return 'Auto logged out — your extra 10 minutes after 9 hours have ended.';
     case 'nine_hour_manual':
       return 'Logged out after completing 9 hours.';
+    case 'overnight_new_day':
+      return 'Night session ended — press Login to start today’s office day.';
     case 'eod_idle':
       return 'Auto logged out at 6:30 PM — laptop was idle.';
     case 'eod_sleep':

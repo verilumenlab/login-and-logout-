@@ -18,12 +18,16 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import (
     get_current_active_user,
+    oauth2_scheme,
     get_user_permissions,
     require_role,
 )
 from app.core.rate_limit import RateLimitExceeded, check_rate_limit, rate_limit
 from app.core.security import (
+    clear_admin_visible_password,
     create_access_token,
+    decode_access_token,
+    invalidate_user_access_tokens,
     generate_otp_code,
     generate_secure_token,
     get_password_hash,
@@ -82,6 +86,59 @@ async def _load_user_with_role(
     stmt = stmt.order_by(User.last_login_at.desc().nulls_last(), User.created_at.desc())
     result = await db.execute(stmt)
     return result.scalars().first()
+
+
+_LOCKOUT_THRESHOLD = 5
+_LOCKOUT_MINUTES = 15
+_dummy_password_hash: str | None = None
+
+
+async def _fail_unknown_email(email: str, password: str) -> None:
+    """
+    Make a login for an unknown email look like one for a real account: spend the same Argon2
+    time, and answer with the same "locked" response after the same number of attempts.
+    """
+    global _dummy_password_hash
+    if _dummy_password_hash is None:
+        _dummy_password_hash = get_password_hash(generate_secure_token(16))
+    verify_password(password, _dummy_password_hash)
+    allowed, _ = await check_rate_limit(
+        key=f"login_unknown:{email.strip().lower()}",
+        max_requests=_LOCKOUT_THRESHOLD,
+        window_seconds=_LOCKOUT_MINUTES * 60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Account is temporarily locked due to repeated failed logins. "
+                f"Please try again in {_LOCKOUT_MINUTES * 60} seconds."
+            ),
+        )
+
+
+async def _record_failed_password(db: AsyncSession, user: User, now: datetime) -> bool:
+    """Atomically count a failed password; locks the account at the threshold. Returns True if now locked."""
+    attempts = (
+        await db.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(failed_login_attempts=User.failed_login_attempts + 1)
+            .returning(User.failed_login_attempts)
+            .execution_options(synchronize_session=False)
+        )
+    ).scalar_one()
+    locked = attempts >= _LOCKOUT_THRESHOLD
+    values: dict[str, object] = {"failed_login_attempts": attempts}
+    if locked:
+        values["locked_until"] = now + timedelta(minutes=_LOCKOUT_MINUTES)
+        await db.execute(update(User).where(User.id == user.id).values(locked_until=values["locked_until"]))
+    # Keep the loaded object in step without issuing a second, racy write of the counter.
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    for key, value in values.items():
+        set_committed_value(user, key, value)
+    return locked
 
 
 def _build_user_auth_info(user: User) -> UserAuthInfo:
@@ -185,6 +242,7 @@ async def login(
         )
         db.add(history)
         await db.commit()
+        await _fail_unknown_email(payload.email, payload.password)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -213,10 +271,8 @@ async def login(
 
     # 2. Argon2id Password Verification
     if not verify_password(payload.password, user.hashed_password):
-        user.failed_login_attempts += 1
         failure_reason = "Incorrect password"
-        if user.failed_login_attempts >= 5:
-            user.locked_until = now + timedelta(minutes=15)
+        if await _record_failed_password(db, user, now):
             failure_reason = "Account locked after 5 failed attempts"
 
         history = LoginHistory(
@@ -368,6 +424,8 @@ async def login(
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_at = now
+    # The employee has now used the admin-assigned password: stop keeping a recoverable copy.
+    clear_admin_visible_password(user)
 
     # 7. Issue Rotating Refresh Token Session with Family ID
     family_id = uuid.uuid4()
@@ -475,6 +533,7 @@ async def desktop_login(
         )
         db.add(history)
         await db.commit()
+        await _fail_unknown_email(payload.email, payload.password)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -486,14 +545,12 @@ async def desktop_login(
         remaining_seconds = int((locked_until_utc - now).total_seconds())
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Account is temporarily locked. Please try again in {remaining_seconds} seconds.",
+            detail=f"Account is temporarily locked due to repeated failed logins. Please try again in {remaining_seconds} seconds.",
         )
 
     # 2. Password Check
     if not verify_password(payload.password, user.hashed_password):
-        user.failed_login_attempts += 1
-        if user.failed_login_attempts >= 5:
-            user.locked_until = now + timedelta(minutes=15)
+        await _record_failed_password(db, user, now)
         history = LoginHistory(
             organization_id=user.organization_id,
             user_id=user.id,
@@ -620,6 +677,8 @@ async def desktop_login(
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_at = now
+    # The employee has now used the admin-assigned password: stop keeping a recoverable copy.
+    clear_admin_visible_password(user)
 
     # 9. Issue Refresh & Access Tokens
     family_id = uuid.uuid4()
@@ -969,8 +1028,6 @@ async def reset_password(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
 
     # Update password using Argon2id; clear admin-visible copy (employee chose a new secret).
-    from app.core.security import clear_admin_visible_password
-
     user.hashed_password = get_password_hash(payload.new_password)
     clear_admin_visible_password(user)
     user.failed_login_attempts = 0
@@ -988,6 +1045,7 @@ async def reset_password(
         .where(RefreshToken.user_id == user.id, RefreshToken.is_revoked == False)  # noqa: E712
         .values(is_revoked=True, revoked_at=now, revocation_reason="Password reset")
     )
+    invalidate_user_access_tokens(user, now)
     await db.commit()
 
     return {"message": "Password reset successfully. All active sessions have been invalidated."}
@@ -999,10 +1057,15 @@ async def reset_password(
 )
 async def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
+    token: Annotated[str | None, Depends(oauth2_scheme)],
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-) -> dict[str, str]:
-    """Change password while signed in. Revokes other sessions for safety."""
+) -> dict[str, object]:
+    """
+    Change password while signed in. Every existing session (refresh and access tokens) is ended;
+    the caller gets a fresh pair in the response so this device stays signed in.
+    """
     if not verify_password(payload.current_password, current_user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1013,8 +1076,6 @@ async def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="New password must be different from the current password.",
         )
-
-    from app.core.security import clear_admin_visible_password
 
     now = datetime.now(UTC)
     current_user.hashed_password = get_password_hash(payload.new_password)
@@ -1027,8 +1088,47 @@ async def change_password(
         .where(RefreshToken.user_id == current_user.id, RefreshToken.is_revoked == False)  # noqa: E712
         .values(is_revoked=True, revoked_at=now, revocation_reason="Password changed")
     )
+    invalidate_user_access_tokens(current_user, now)
+
+    # New session for the caller, keeping the device claims of the token they used.
+    old_claims = (decode_access_token(token) if token else None) or {}
+    raw_refresh_token = generate_secure_token(32)
+    db.add(
+        RefreshToken(
+            user_id=current_user.id,
+            token_hash=hash_token(raw_refresh_token),
+            family_id=uuid.uuid4(),
+            expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            is_revoked=False,
+            client_ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+    )
     await db.commit()
-    return {"message": "Password changed successfully. Please sign in again on other devices."}
+
+    user_info = _build_user_auth_info(current_user)
+    claims: dict[str, object] = {
+        "email": current_user.email,
+        "org_id": str(current_user.organization_id),
+        "role": user_info.role,
+        "permissions": user_info.permissions,
+        "is_superuser": current_user.is_superuser,
+    }
+    for key in ("device_id", "device_session_id", "employee_id"):
+        if old_claims.get(key):
+            claims[key] = old_claims[key]
+    access_token = create_access_token(
+        subject=str(current_user.id),
+        extra_claims=claims,
+        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+    )
+    return {
+        "message": "Password changed successfully. Please sign in again on other devices.",
+        "access_token": access_token,
+        "refresh_token": raw_refresh_token,
+        "token_type": "bearer",
+        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    }
 
 
 @router.get("/sessions", response_model=list[ActiveSessionResponse])
@@ -1131,6 +1231,10 @@ async def toggle_account_status(
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    from app.api.v1.endpoints.employees import _ensure_can_manage_account
+
+    await _ensure_can_manage_account(db, current_user, target_user)
+
     target_user.is_active = payload.is_active
 
     if not payload.is_active:
@@ -1140,6 +1244,7 @@ async def toggle_account_status(
             .where(RefreshToken.user_id == target_user.id, RefreshToken.is_revoked == False)  # noqa: E712
             .values(is_revoked=True, revoked_at=now, revocation_reason="Account deactivated by administrator")
         )
+        invalidate_user_access_tokens(target_user, now)
 
     await db.commit()
     return {
@@ -1241,6 +1346,10 @@ async def block_device(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
 
     device.is_blocked = True
+    # Same behaviour as /devices/{id}/block: end the sessions of everyone signed in on it.
+    from app.api.v1.endpoints.devices import _revoke_device_user_sessions
+
+    await _revoke_device_user_sessions(db, device, datetime.now(UTC))
     await db.commit()
     return {"message": f"Device {device.device_identifier} has been blocked."}
 

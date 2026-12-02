@@ -770,7 +770,7 @@ async def _apply_system_shutdown_logout(
         day = (
             await db.execute(
                 select(AttendanceDay)
-                .options(selectinload(AttendanceDay.events))
+                .options(selectinload(AttendanceDay.events), selectinload(AttendanceDay.breaks))
                 .where(
                     AttendanceDay.employee_id == employee.id,
                     AttendanceDay.work_date == event_work_date,
@@ -927,6 +927,22 @@ def _clamp_session_to_work_date(
     return start, display_end, mins
 
 
+def _break_minutes_between(breaks, start: datetime | None, end: datetime | None, now: datetime) -> int:
+    """Minutes of break time inside [start, end]; an open break runs until now."""
+    if start is None or end is None or end <= start:
+        return 0
+    total = 0.0
+    for br in breaks or []:
+        b_start = ensure_utc(br.start_time)
+        if b_start is None:
+            continue
+        b_end = ensure_utc(br.end_time) or now
+        s, e = max(b_start, start), min(b_end, end)
+        if e > s:
+            total += (e - s).total_seconds()
+    return int(total // 60)
+
+
 def _display_worked_minutes(
     *,
     first_login: datetime | None,
@@ -1041,7 +1057,7 @@ async def _autoclose_prior_open_sessions(
     stale_days = (
         await db.execute(
             select(AttendanceDay)
-            .options(selectinload(AttendanceDay.events))
+            .options(selectinload(AttendanceDay.events), selectinload(AttendanceDay.breaks))
             .where(
                 AttendanceDay.employee_id.in_(employee_ids),
                 AttendanceDay.work_date < before_date,
@@ -1194,7 +1210,7 @@ async def repair_evening_sleep_logouts(
         (
             await db.execute(
                 select(AttendanceDay)
-                .options(selectinload(AttendanceDay.events))
+                .options(selectinload(AttendanceDay.events), selectinload(AttendanceDay.breaks))
                 .where(
                     AttendanceDay.employee_id.in_(employee_ids),
                     AttendanceDay.work_date == work_date,
@@ -1216,7 +1232,7 @@ async def repair_evening_sleep_logouts(
             (
                 await db.execute(
                     select(AttendanceDay)
-                    .options(selectinload(AttendanceDay.events))
+                    .options(selectinload(AttendanceDay.events), selectinload(AttendanceDay.breaks))
                     .where(
                         AttendanceDay.employee_id.in_(employee_ids),
                         AttendanceDay.work_date == work_date,
@@ -1314,7 +1330,7 @@ async def repair_evening_sleep_logouts(
         refreshed = (
             await db.execute(
                 select(AttendanceDay)
-                .options(selectinload(AttendanceDay.events))
+                .options(selectinload(AttendanceDay.events), selectinload(AttendanceDay.breaks))
                 .where(AttendanceDay.id == day.id)
             )
         ).scalars().first()
@@ -1325,7 +1341,10 @@ async def repair_evening_sleep_logouts(
             if stored_end is None or stored_end > close_at + timedelta(minutes=2):
                 day.shift_end = close_at
                 start = ensure_utc(day.shift_start) or close_at
-                day.total_work_minutes = max(0, int((close_at - start).total_seconds() // 60))
+                span = max(0, int((close_at - start).total_seconds() // 60))
+                day.total_work_minutes = max(
+                    0, span - _break_minutes_between(day.breaks, start, close_at, close_at)
+                )
                 await db.flush()
 
         repaired.append(
@@ -1581,7 +1600,9 @@ async def get_presence_days(
                     now=now,
                 )
                 row.first_login = start
-                row.worked_minutes = mins
+                row.worked_minutes = max(
+                    0, mins - _break_minutes_between(att.breaks, start, min(now, local_day_bounds(work_date)[1]), now)
+                )
             else:
                 start, end, mins = _clamp_session_to_work_date(
                     first_login=ensure_utc(att.shift_start),
@@ -1592,7 +1613,7 @@ async def get_presence_days(
                 )
                 row.first_login = start
                 row.last_logout = end
-                row.worked_minutes = mins
+                row.worked_minutes = max(0, mins - _break_minutes_between(att.breaks, start, end, now))
                 if leave_reason:
                     row.logout_reason = leave_reason
                     row.logout_note = _logout_note_for_reason(leave_reason)
@@ -1733,7 +1754,7 @@ async def get_team_presence(
                 refreshed = (
                     await db.execute(
                         select(AttendanceDay)
-                        .options(selectinload(AttendanceDay.events))
+                        .options(selectinload(AttendanceDay.events), selectinload(AttendanceDay.breaks))
                         .where(AttendanceDay.id == att.id)
                     )
                 ).scalars().first()
@@ -1801,7 +1822,9 @@ async def get_team_presence(
                     now=now,
                 )
                 row.first_login = start
-                row.worked_minutes = mins
+                row.worked_minutes = max(
+                    0, mins - _break_minutes_between(att.breaks, start, min(now, local_day_bounds(work_date)[1]), now)
+                )
             else:
                 row.status = "LOGGED_OUT"
                 start, end, mins = _clamp_session_to_work_date(
@@ -1813,7 +1836,7 @@ async def get_team_presence(
                 )
                 row.first_login = start
                 row.last_logout = end
-                row.worked_minutes = mins
+                row.worked_minutes = max(0, mins - _break_minutes_between(att.breaks, start, end, now))
                 flags = _workday_fields_from_day(att)
                 if leave_reason:
                     row.logout_reason = leave_reason

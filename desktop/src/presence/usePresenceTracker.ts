@@ -48,8 +48,10 @@ import {
   isPastSleepLogoutTime,
   logoutNotice,
   markNineHourPromptOpened,
+  shouldRequireMorningLogin,
   shouldShowNineHourPrompt,
   syncWorkStart,
+  todayDateKey,
   workedMinutesNow,
 } from './workdayPolicy';
 import {
@@ -64,6 +66,9 @@ import {
 
 const POLL_INTERVAL_MS = 15_000;
 const WORK_LOGIN_KEY = '__work_logged_in_v1';
+const WORK_LOGIN_DATE_KEY = '__work_logged_in_date_v1';
+/** Set when a night session is closed; cleared only by an explicit morning Login. */
+const MORNING_LOGIN_REQUIRED_KEY = '__work_morning_login_required_v1';
 
 function readPersistedWorkLogin(): boolean | null {
   const raw = localStorage.getItem(WORK_LOGIN_KEY);
@@ -72,10 +77,33 @@ function readPersistedWorkLogin(): boolean | null {
   return null;
 }
 
+function readPersistedWorkLoginDate(): string | null {
+  return localStorage.getItem(WORK_LOGIN_DATE_KEY);
+}
+
+function isMorningLoginRequired(now = new Date()): boolean {
+  return localStorage.getItem(MORNING_LOGIN_REQUIRED_KEY) === todayDateKey(now);
+}
+
+function markMorningLoginRequired(now = new Date()): void {
+  localStorage.setItem(MORNING_LOGIN_REQUIRED_KEY, todayDateKey(now));
+}
+
+function clearMorningLoginRequired(): void {
+  localStorage.removeItem(MORNING_LOGIN_REQUIRED_KEY);
+}
+
 function persistWorkLogin(value: boolean | null): void {
-  if (value === true) localStorage.setItem(WORK_LOGIN_KEY, '1');
-  else if (value === false) localStorage.setItem(WORK_LOGIN_KEY, '0');
-  else localStorage.removeItem(WORK_LOGIN_KEY);
+  if (value === true) {
+    localStorage.setItem(WORK_LOGIN_KEY, '1');
+    localStorage.setItem(WORK_LOGIN_DATE_KEY, todayDateKey());
+  } else if (value === false) {
+    localStorage.setItem(WORK_LOGIN_KEY, '0');
+    localStorage.removeItem(WORK_LOGIN_DATE_KEY);
+  } else {
+    localStorage.removeItem(WORK_LOGIN_KEY);
+    localStorage.removeItem(WORK_LOGIN_DATE_KEY);
+  }
 }
 
 export type BreakTrackerStatus = {
@@ -202,12 +230,25 @@ export function usePresenceTracker(
     try {
       await ingestPowerEventsFromMain();
 
+      // Night / overnight use must end so morning starts with an explicit Login.
+      if (
+        loggedInRef.current === true &&
+        (isMorningLoginRequired() ||
+          shouldRequireMorningLogin(new Date(), readPersistedWorkLoginDate()))
+      ) {
+        markMorningLoginRequired();
+        await performWorkLogout('overnight_new_day');
+        const msg = logoutNotice('overnight_new_day');
+        noticeRef.current?.(msg);
+        void showDesktopNotification('WorkPulse — New work day', msg);
+      }
+
       const wifi = await getConnectedWifiInfo();
       if (!appLoginQueued.current) {
         appLoginQueued.current = true;
         await collectWifiEvents(device.device_id, device.os_type);
-        // Auto clock-in once per app session, but not after an explicit work logout.
-        if (loggedInRef.current !== false) {
+        // Auto clock-in when not explicitly logged out — never after overnight close.
+        if (loggedInRef.current !== false && !isMorningLoginRequired()) {
           queueAppEvent('APP_LOGIN', device.device_id, wifi.is_wifi ? wifi.ssid : undefined);
           syncWorkStart(new Date());
         }
@@ -225,8 +266,26 @@ export function usePresenceTracker(
       }
 
       // Prefer server truth from this flush; otherwise keep persisted work-login flag.
-      if (isLoggedIn === true || isLoggedIn === false) {
+      // Do not reopen a closed night session — morning needs an explicit Login click.
+      if (isMorningLoginRequired()) {
+        if (loggedInRef.current !== false) {
+          setWorkLoggedIn(false);
+        }
+        isLoggedIn = false;
+      } else if (isLoggedIn === true || isLoggedIn === false) {
         setWorkLoggedIn(isLoggedIn);
+      }
+      // Server / dashboard may re-seed last night's first_login — close again if needed.
+      if (
+        loggedInRef.current === true &&
+        shouldRequireMorningLogin(new Date(), readPersistedWorkLoginDate())
+      ) {
+        markMorningLoginRequired();
+        await performWorkLogout('overnight_new_day');
+        isLoggedIn = false;
+        const msg = logoutNotice('overnight_new_day');
+        noticeRef.current?.(msg);
+        void showDesktopNotification('WorkPulse — New work day', msg);
       }
       const workOpen = isLoggedIn ?? loggedInRef.current;
 
@@ -468,9 +527,10 @@ export function usePresenceTracker(
 
   const recordWorkLogin = useCallback(async () => {
     if (!device) return;
+    clearMorningLoginRequired();
     const wifi = await getConnectedWifiInfo();
     queueAppEvent('APP_LOGIN', device.device_id, wifi.is_wifi ? wifi.ssid : undefined);
-    syncWorkStart(new Date());
+    syncWorkStart(new Date(), { force: true });
     setWorkLoggedIn(true);
     setStatus((prev) => ({ ...prev, isLoggedIn: true }));
     setVersion((v) => v + 1);
