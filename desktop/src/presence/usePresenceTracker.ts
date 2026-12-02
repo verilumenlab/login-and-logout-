@@ -319,12 +319,12 @@ export function usePresenceTracker(
       if (workOpen === true) {
         const worked = workedMinutesNow();
 
-        // After 9h confirm +10 min: when extension ends → auto logout.
+        // After 9h confirm +60 min: when extension ends → auto logout.
         const extensionEnds = getNineHourExtensionEndsAt();
         if (extensionEnds != null && Date.now() >= extensionEnds) {
           await performWorkLogout('nine_hour_extension_ended');
           isLoggedIn = false;
-          const msg = 'Auto logged out — your extra 10 minutes after 9 hours have ended.';
+          const msg = 'Auto logged out — your extra 60 minutes after 9 hours have ended.';
           noticeRef.current?.(msg);
           void showDesktopNotification('WorkPulse — Auto logout', msg);
         } else if (shouldShowNineHourPrompt(worked)) {

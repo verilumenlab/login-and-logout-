@@ -5,7 +5,7 @@ Office hours: 09:30 – 18:30.
 Every employee must complete 9 hours from their actual login time (desktop counts
 from max(login, 09:30) so night use does not end the day mid-morning).
 - Night / overnight sessions must end for the office morning — employee presses Login again.
-- At 9h: ask if still working; confirm → +10 minutes; no reply in 10 min → auto logout.
+- At 9h: ask if still working; confirm → +60 minutes; no reply in 10 min → auto logout.
 - Logout attempt before 9h: confirm continue vs logout; no reply in 10 min → auto logout.
 """
 
@@ -32,7 +32,7 @@ NINE_HOUR_EXTENSION_MINUTES = 10
 DEFAULT_SCHEDULE_NAME = "Standard Office 9:30–6:30"
 DEFAULT_SCHEDULE_DESCRIPTION = (
     "Office day 09:30–18:30. Record actual login; require 9 working hours from login. "
-    "At 9h ask if still working (confirm = +10 min). Early logout before 9h needs confirmation. "
+    "At 9h ask if still working (confirm = +60 min). Early logout before 9h needs confirmation. "
     "No reply in 10 minutes auto-logs out."
 )
 

@@ -67,13 +67,13 @@ export const WorkdayCheckModal: React.FC<WorkdayCheckModalProps> = ({
         )}
         <p className="workday-check-countdown">
           {isNine
-            ? 'If you confirm, you get 10 more minutes. '
+            ? 'If you confirm, you get 60 more minutes. '
             : null}
           Auto logout in <strong>{formatCountdown(msLeft)}</strong> if there is no response
         </p>
         <div className="modal-actions workday-check-actions">
           <button type="button" className="btn btn-primary" onClick={onContinue}>
-            {isNine ? 'Yes — still working (+10 min)' : 'Continue Working'}
+            {isNine ? 'Yes — still working (+60 min)' : 'Continue Working'}
           </button>
           <button type="button" className="btn btn-secondary" onClick={onLogout}>
             Logout

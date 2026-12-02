@@ -316,7 +316,7 @@ export default function PresencePage() {
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             {data?.scope === 'TEAM' ? 'Your direct reports. ' : 'All employees. '}
             Hours are from each person’s actual login (not only 9:30). Full day = 9h. At 9h the app asks if still
-            working (confirm = +10 min). Logout before 9h needs confirmation. No reply in 10 minutes → auto logout.
+            working (confirm = +60 min). Logout before 9h needs confirmation. No reply in 10 minutes → auto logout.
           </p>
         </div>
         <div className="flex items-center gap-2">

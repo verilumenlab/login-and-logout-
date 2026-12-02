@@ -164,7 +164,7 @@ export default function App() {
     if (workdayCheck.kind === 'nine_hour') {
       markNineHourConfirmedWithExtension();
       setWorkdayCheck(null);
-      setNotice('Confirmed — you have 10 more minutes, then the day will end automatically.');
+      setNotice('Confirmed — you have 60 more minutes, then the day will end automatically.');
       return;
     }
     // Early logout: continue working
