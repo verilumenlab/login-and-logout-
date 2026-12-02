@@ -357,13 +357,11 @@ def calculate_daily_attendance(
         if not b.is_paid:
             total_unpaid_break_minutes += dur
 
-    # 6. Working minutes = full login→logout span. Breaks are tracked for display only
-    # (count + duration) and are NOT subtracted from worked hours.
-    total_work_minutes = max(0, paired_minutes)
+    # 6. Working minutes = login→logout span minus break time.
+    total_work_minutes = max(0, paired_minutes - total_break_minutes)
     if total_break_minutes > 0:
         notes.append(
-            f"Breaks recorded: {len(sorted_breaks)} · {total_break_minutes}m "
-            "(shown separately; not deducted from worked time)"
+            f"Breaks recorded: {len(sorted_breaks)} · {total_break_minutes}m (deducted from worked time)"
         )
     is_missing_checkout = False
 

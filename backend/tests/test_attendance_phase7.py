@@ -345,8 +345,8 @@ async def test_breaks_lifecycle_and_net_duration(client: AsyncClient, setup_atte
         headers=headers,
     )
     out_data = out_resp.json()
-    assert out_data["total_break_minutes"] == 60  # 45m lunch + 15m coffee (display only)
-    assert out_data["total_work_minutes"] == 480  # full login→logout; breaks not subtracted
+    assert out_data["total_break_minutes"] == 60  # 45m lunch + 15m coffee
+    assert out_data["total_work_minutes"] == 420  # 8h login→logout minus 60m of breaks
 
 
 # ============================================================================

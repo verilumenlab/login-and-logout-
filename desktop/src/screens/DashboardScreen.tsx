@@ -100,7 +100,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const today = summary?.today;
   const isWorking = Boolean(today?.is_logged_in) || trackerLoggedIn === true;
-  const todayMinutes = (() => {
+  const liveBreakMinutes = breakStatus?.isOnBreak ? breakStatus.breakElapsedMinutes || 0 : 0;
+  const todayBreakMinutes = (today?.total_break_minutes || 0) + liveBreakMinutes;
+  // Worked = login→logout span minus break time.
+  const spanMinutes = (() => {
     if (!today?.first_login) return today?.worked_minutes ?? 0;
     const startMs = new Date(today.first_login).getTime();
     const dayStart = new Date();
@@ -115,11 +118,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const end = Math.min(new Date(today.last_logout).getTime(), dayEnd.getTime());
       return Math.max(0, (end - start) / 60000);
     }
-    return today.worked_minutes ?? 0;
+    // Server minutes already exclude breaks; add them back so the subtraction below is not doubled.
+    return (today.worked_minutes ?? 0) + (today.total_break_minutes || 0);
   })();
+  const todayMinutes = today?.first_login
+    ? Math.max(0, spanMinutes - todayBreakMinutes)
+    : spanMinutes;
 
-  const liveBreakMinutes = breakStatus?.isOnBreak ? breakStatus.breakElapsedMinutes || 0 : 0;
-  const todayBreakMinutes = (today?.total_break_minutes || 0) + liveBreakMinutes;
   const todayBreakCount = (today?.break_count || 0) + (breakStatus?.isOnBreak ? 1 : 0);
   const statusLabel = breakStatus?.isOnBreak
     ? `${breakStatus.breakType === 'LUNCH' ? 'Lunch break' : 'On break'}${

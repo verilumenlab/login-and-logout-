@@ -8,6 +8,7 @@
     "desktop"
   ],
   "scripts": {
+    "build": "npm run build:web",
     "dev:web": "npm run dev --workspace=web",
     "dev:desktop": "npm run dev --workspace=desktop",
     "build:web": "npm run build --workspace=web",
@@ -20,6 +21,9 @@
     "typecheck:web": "npm run type-check --workspace=web",
     "typecheck:desktop": "tsc --noEmit --project desktop/tsconfig.json",
     "brand:icons": "backend\\.venv\\Scripts\\python.exe scripts/generate_brand_icons.py"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.13",
+    "@neon/env": "^2.1.16"
   }
 }
-

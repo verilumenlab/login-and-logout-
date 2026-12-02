@@ -74,6 +74,8 @@ export function correctedHistoryDay(day: PresenceDay): {
 
   const start = new Date(day.first_login).getTime();
   const endCap = dayEndMs(day.work_date);
+  // Worked time excludes breaks (server minutes already do; span fallbacks subtract them).
+  const breakMins = day.total_break_minutes || 0;
 
   const todayLocal = (() => {
     const n = new Date();
@@ -86,13 +88,13 @@ export function correctedHistoryDay(day: PresenceDay): {
     if (isPastDay) {
       return {
         last_logout: day.last_logout,
-        worked_minutes: day.worked_minutes || Math.max(0, (endCap - start) / 60000),
+        worked_minutes: day.worked_minutes || Math.max(0, (endCap - start) / 60000 - breakMins),
         powerOffEvent,
         logout_reason: day.logout_reason || null,
         logout_note: day.logout_note || null,
       };
     }
-    const mins = Math.max(0, (Math.min(Date.now(), endCap) - start) / 60000);
+    const mins = Math.max(0, (Math.min(Date.now(), endCap) - start) / 60000 - breakMins);
     return {
       last_logout: day.last_logout,
       worked_minutes: day.worked_minutes > 0 ? day.worked_minutes : mins,
@@ -114,7 +116,7 @@ export function correctedHistoryDay(day: PresenceDay): {
   }
 
   const end = Math.min(new Date(endIso).getTime(), endCap);
-  const spanMins = Math.max(0, (end - start) / 60000);
+  const spanMins = Math.max(0, (end - start) / 60000 - breakMins);
   const mins = day.worked_minutes > 0 ? day.worked_minutes : spanMins;
   const reasonFromEvent =
     powerOffEvent?.event_type === 'WIFI_DISCONNECTED'

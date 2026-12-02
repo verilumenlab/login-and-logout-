@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_DB: str = "attendance_db"
     DATABASE_URL: str | None = None
+    # Neon deploy writes the direct (non-pooler) URL here; prefer it for Alembic/sync.
+    DATABASE_URL_UNPOOLED: str | None = None
     SYNC_DATABASE_URL: str | None = None
 
     DB_POOL_SIZE: int = 10
@@ -170,9 +172,11 @@ class Settings(BaseSettings):
         )
 
     def get_sync_database_url(self) -> str:
-        """Returns sync database URL for migrations."""
+        """Returns sync database URL for migrations (prefer Neon direct / unpooled)."""
         if self.SYNC_DATABASE_URL:
             return self.SYNC_DATABASE_URL
+        if self.DATABASE_URL_UNPOOLED:
+            return _with_driver(self.DATABASE_URL_UNPOOLED, "psycopg2")
         if self.DATABASE_URL and self.DATABASE_URL.startswith("sqlite"):
             return self.DATABASE_URL.replace("sqlite+aiosqlite://", "sqlite://")
         if self.DATABASE_URL:

@@ -83,22 +83,24 @@ function liveMinutes(row: TeamPresenceRow, workDate: string): number {
   const { dayStart, dayEnd } = workDayWindow(workDate);
   const start = Math.max(new Date(row.first_login).getTime(), dayStart);
   const serverMins = row.worked_minutes || 0;
+  // Worked time excludes breaks; client-side spans subtract them like the server does.
+  const breakMins = row.total_break_minutes || 0;
 
   // Prefer backend-corrected minutes for closed days (breaks/repairs already applied).
   if (row.status === 'LOGGED_OUT') {
     if (serverMins > 0 && serverMins <= 16 * 60) return serverMins;
     if (row.last_logout) {
       const end = Math.min(new Date(row.last_logout).getTime(), dayEnd);
-      if (end > start) return (end - start) / 60000;
+      if (end > start) return Math.max(0, (end - start) / 60000 - breakMins);
     }
     return Math.max(0, serverMins);
   }
   if (row.status === 'LOGGED_IN') {
     const end = Math.min(Date.now(), dayEnd);
-    return Math.max(0, (end - start) / 60000);
+    return Math.max(0, (end - start) / 60000 - breakMins);
   }
   if (serverMins > 0 && serverMins <= 16 * 60) return serverMins;
-  return Math.max(0, (Math.min(Date.now(), dayEnd) - start) / 60000);
+  return Math.max(0, (Math.min(Date.now(), dayEnd) - start) / 60000 - breakMins);
 }
 
 export default function PresencePage() {
