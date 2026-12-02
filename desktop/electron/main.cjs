@@ -5,6 +5,11 @@ const powerPresence = require('./power-presence.cjs');
 const updater = require('./updater.cjs');
 const sessionReset = require('./session-reset.cjs');
 
+// Windows toast header: show "WorkPulse Employee" instead of "electron.app…".
+if (process.platform === 'win32') {
+  app.setAppUserModelId('ai.verilumen.workpulse.employee');
+}
+
 const isDev = !app.isPackaged;
 let mainWindow = null;
 let tray = null;
@@ -47,12 +52,23 @@ function uiIndexPath() {
   return path.join(app.getAppPath(), 'dist', 'index.html');
 }
 
+function notificationIcon() {
+  const iconPath = appIconPath();
+  if (!iconPath) return undefined;
+  try {
+    return nativeImage.createFromPath(iconPath);
+  } catch {
+    return undefined;
+  }
+}
+
 function notifyBackground() {
   try {
     if (!Notification.isSupported()) return;
     const note = new Notification({
-      title: 'WorkPulse is running in the background',
+      title: 'Running in the background',
       body: 'Login, breaks, and laptop activity keep tracking. Open from the system tray icon. Use Quit in the tray to stop.',
+      icon: notificationIcon(),
       silent: true,
     });
     note.show();
@@ -286,11 +302,17 @@ function registerIpc() {
   ipcMain.handle('wp:getSystemIdleSeconds', async () => powerPresence.getSystemIdleSeconds());
   ipcMain.handle('wp:getActiveWindow', async () => native.getActiveWindow());
   ipcMain.handle('wp:showNotification', async (_e, payload) => {
-    const title = String(payload?.title || 'WorkPulse');
+    const title = String(payload?.title || 'WorkPulse').replace(/^WorkPulse\s*[—–-]\s*/i, '');
     const body = String(payload?.body || '');
     try {
       if (!Notification.isSupported()) return { ok: false, reason: 'unsupported' };
-      const note = new Notification({ title, body, silent: false });
+      const note = new Notification({
+        title,
+        body,
+        icon: notificationIcon(),
+        silent: false,
+        urgency: 'normal',
+      });
       note.show();
       return { ok: true };
     } catch (err) {

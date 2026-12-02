@@ -240,7 +240,7 @@ export function usePresenceTracker(
         await performWorkLogout('overnight_new_day');
         const msg = logoutNotice('overnight_new_day');
         noticeRef.current?.(msg);
-        void showDesktopNotification('WorkPulse — New work day', msg);
+        void showDesktopNotification('New work day', msg);
       }
 
       const wifi = await getConnectedWifiInfo();
@@ -285,7 +285,7 @@ export function usePresenceTracker(
         isLoggedIn = false;
         const msg = logoutNotice('overnight_new_day');
         noticeRef.current?.(msg);
-        void showDesktopNotification('WorkPulse — New work day', msg);
+        void showDesktopNotification('New work day', msg);
       }
       const workOpen = isLoggedIn ?? loggedInRef.current;
 
@@ -326,15 +326,15 @@ export function usePresenceTracker(
           isLoggedIn = false;
           const msg = 'Auto logged out — your extra 60 minutes after 9 hours have ended.';
           noticeRef.current?.(msg);
-          void showDesktopNotification('WorkPulse — Auto logout', msg);
+          void showDesktopNotification('Auto logout', msg);
         } else if (shouldShowNineHourPrompt(worked)) {
           const already = getNineHourPromptOpenedAt();
           const openedAt = markNineHourPromptOpened();
           workdayCheckRef.current?.({ kind: 'nine_hour', openedAt, workedMinutes: worked });
           if (!already) {
             void showDesktopNotification(
-              'WorkPulse — 9 hours completed',
-              'You have completed 9 hours of work. Are you still working in the office? Reply within 10 minutes.'
+              '9 hours completed',
+              'You have completed 9 hours of work. Are you still working in the office? Reply within 60 minutes.'
             );
           }
         }
@@ -347,11 +347,11 @@ export function usePresenceTracker(
             isLoggedIn = false;
             const msg = `Auto logged out at ${endOfDayLabel()} — laptop was idle (not in use).`;
             noticeRef.current?.(msg);
-            void showDesktopNotification('WorkPulse — Auto logout', msg);
+            void showDesktopNotification('Auto logout', msg);
           } else if (eod.action === 'still_active' && eod.notified) {
             const msg = `Still using your laptop after ${endOfDayLabel()}. You stay logged in until idle or you log out.`;
             noticeRef.current?.(msg);
-            void showDesktopNotification('WorkPulse — Still working?', msg);
+            void showDesktopNotification('Still working?', msg);
           }
         }
       } else if (workOpen === false) {
@@ -442,7 +442,7 @@ export function usePresenceTracker(
           await performWorkLogout(reason, event.occurred_at);
           const msg = logoutNotice(reason);
           noticeRef.current?.(msg);
-          void showDesktopNotification('WorkPulse — Auto logout', msg);
+          void showDesktopNotification('Auto logout', msg);
           void tick();
         })();
         return;
@@ -465,7 +465,7 @@ export function usePresenceTracker(
           await performWorkLogout('eod_sleep', payload.occurred_at);
           const msg = logoutNotice('eod_sleep');
           noticeRef.current?.(msg);
-          void showDesktopNotification('WorkPulse — Auto logout', msg);
+          void showDesktopNotification('Auto logout', msg);
           refreshBreakStatus();
           void tick();
           return;

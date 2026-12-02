@@ -2,8 +2,8 @@
  * Office day policy (mirrors backend office_policy):
  * - Actual login time recorded; 9h required from that login (not before office start 09:30)
  * - Night / overnight use must end before the office morning — employee Login again to start the day
- * - At 9h: ask still working? Yes → +60 min then auto logout; no reply 10 min → logout
- * - Logout before 9h: confirm continue vs logout; no reply 10 min → logout
+ * - At 9h: ask still working? Yes → +60 min then auto logout; no reply 60 min → logout
+ * - Logout before 9h: confirm continue vs logout; no reply 60 min → logout
  */
 
 export const OFFICE_START_MINUTES = 9 * 60 + 30;
@@ -12,7 +12,8 @@ export const OFFICE_END_MINUTES = 18 * 60 + 30;
 export const NIGHT_SESSION_END_MINUTES = 6 * 60;
 export const EXPECTED_WORK_MINUTES = 9 * 60;
 export const EARLY_BAND_MINUTES = 7 * 60;
-export const RESPONSE_TIMEOUT_MS = 10 * 60 * 1000;
+/** Time to answer the 9h / early-logout dialog before auto logout. */
+export const RESPONSE_TIMEOUT_MS = 60 * 60 * 1000;
 export const NINE_HOUR_EXTENSION_MS = 60 * 60 * 1000;
 
 export type WorkdayPromptKind = 'nine_hour' | 'early_logout';
