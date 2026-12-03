@@ -8,7 +8,7 @@ import csv
 import io
 import secrets
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -32,6 +32,7 @@ from app.core.security import (
     invalidate_user_access_tokens,
     store_admin_visible_password,
 )
+from app.models.attendance import AttendanceBreak, AttendanceDay
 from app.models.auth import AuditLog, RefreshToken, Role, User
 from app.models.department import Department
 from app.models.employee import EmployeeProfile, EmploymentStatus, ManagerAssignment
@@ -47,8 +48,12 @@ from app.schemas.employee import (
     EmployeeUpdate,
     WorkScheduleBrief,
 )
+from app.services.attendance_engine import finalize_break, recalculate_attendance_day
 
 router = APIRouter()
+
+# Days of history recalculated when an employee's break tracking is switched on or off.
+BREAK_RECALC_DAYS = 120
 
 
 def _temporary_password() -> str:
@@ -280,6 +285,8 @@ async def _resolve_employee_response(
         manager=mgr_info,
         hr_rep=hr_info,
         metadata_json=emp.metadata_json,
+        track_breaks=emp.track_breaks is not False,
+        idle_break_minutes=emp.idle_break_minutes,
         created_at=emp.created_at,
         updated_at=emp.updated_at,
         admin_visible_password=admin_visible_password,
@@ -865,7 +872,45 @@ async def update_employee(
             diff["role"] = {"old": old_role_name, "new": new_role.name}
             emp.user.role_id = new_role.id
 
-    # 10. Audit Logging
+    # 10. Break tracking switch. Off = no breaks are recorded or shown; any running break ends now.
+    break_days_to_recalc: list[uuid.UUID] = []
+    if payload.track_breaks is not None and payload.track_breaks != (emp.track_breaks is not False):
+        await _ensure_can_manage_account(db, current_user, emp.user)
+        diff["track_breaks"] = {"old": emp.track_breaks is not False, "new": payload.track_breaks}
+        emp.track_breaks = payload.track_breaks
+        now = datetime.now(UTC)
+        open_breaks = (
+            await db.execute(
+                select(AttendanceBreak)
+                .join(AttendanceDay, AttendanceBreak.attendance_day_id == AttendanceDay.id)
+                .where(AttendanceDay.employee_id == emp.id, AttendanceBreak.end_time.is_(None))
+            )
+        ).scalars().all()
+        for br in open_breaks:
+            finalize_break(br, now)
+        # Hours on days that had breaks change (breaks are deducted only while tracking is on).
+        break_days_to_recalc = list(
+            (
+                await db.execute(
+                    select(AttendanceDay.id)
+                    .join(AttendanceBreak, AttendanceBreak.attendance_day_id == AttendanceDay.id)
+                    .where(
+                        AttendanceDay.employee_id == emp.id,
+                        AttendanceDay.work_date >= (now - timedelta(days=BREAK_RECALC_DAYS)).date(),
+                    )
+                    .distinct()
+                )
+            ).scalars().all()
+        )
+
+    if payload.idle_break_minutes is not None:
+        new_idle = payload.idle_break_minutes or None  # 0 → organization default
+        if new_idle != emp.idle_break_minutes:
+            await _ensure_can_manage_account(db, current_user, emp.user)
+            diff["idle_break_minutes"] = {"old": emp.idle_break_minutes, "new": new_idle}
+            emp.idle_break_minutes = new_idle
+
+    # 11. Audit Logging
     client_ip = request.client.host if request.client else None
     audit = AuditLog(
         organization_id=current_user.organization_id,
@@ -878,6 +923,8 @@ async def update_employee(
     )
     db.add(audit)
     await db.commit()
+    for day_id in break_days_to_recalc:
+        await recalculate_attendance_day(db, day_id)
 
     # Reload and respond
     stmt = (

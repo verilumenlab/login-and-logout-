@@ -26,9 +26,11 @@ import {
   flushBreakQueue,
   getOpenBreak,
   handleBreakAwaySignal,
+  isBreakTrackingEnabled,
   openBreakElapsedMinutes,
   openBreakType,
   pendingBreakCount,
+  setBreakTrackingEnabled,
 } from '../attendance/breakTracker';
 import {
   bindActivityQueueToUser,
@@ -291,12 +293,24 @@ export function usePresenceTracker(
 
       // Breaks only while work-logged-in — evaluate AFTER login state is known.
       if (workOpen === true) {
-        await evaluateIdleBreak(device.device_id);
+        // Admin/HR can switch break tracking off per employee; then nothing is detected or shown.
+        // Offline: keep the last known setting and carry on.
+        let statusNow: Awaited<ReturnType<typeof getAttendanceStatus>> | null = null;
         try {
+          statusNow = await getAttendanceStatus();
+          const trackingOn = statusNow.break_tracking_enabled !== false;
+          if (trackingOn !== isBreakTrackingEnabled()) {
+            setBreakTrackingEnabled(trackingOn);
+            refreshBreakStatus();
+          }
+        } catch {
+          statusNow = null;
+        }
+        try {
+          await evaluateIdleBreak(device.device_id);
           const idle = await getSystemIdleSeconds();
           if (idle < IDLE_BREAK_END_SECONDS && !getOpenBreak() && pendingBreakCount() === 0) {
-            const statusNow = await getAttendanceStatus();
-            if (statusNow.mode === 'ON_BREAK') {
+            if (statusNow?.mode === 'ON_BREAK') {
               closeOrphanServerBreak(device.device_id);
             }
           }

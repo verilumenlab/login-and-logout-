@@ -50,6 +50,7 @@ from app.schemas.attendance import (
     AttendanceOfflineBatchSyncResponse,
     AttendanceResponse,
     BreakEndRequest,
+    BreakLabelRequest,
     BreakStartRequest,
     ClockInRequest,
     ClockOutRequest,
@@ -59,8 +60,10 @@ from app.models.office import LocationPermissionStatus
 from app.services.attendance_engine import (
     classify_break_type,
     determine_work_date_for_clock_in,
+    employee_tracks_breaks,
     ensure_utc,
     finalize_break,
+    local_work_date,
     process_attendance_adjustment_review,
     recalculate_attendance_day,
 )
@@ -68,6 +71,23 @@ from app.services.location_verifier import verify_and_persist_location
 from app.services.presence_service import MAX_CLOCK_SKEW, MAX_EVENT_AGE
 
 router = APIRouter()
+
+BREAKS_OFF_DETAIL = "Break tracking is turned off for this account."
+# The only break types an employee can choose: Lunch (deducted from hours) or Meeting (counted as work).
+EMPLOYEE_BREAK_TYPES = (BreakType.LUNCH, BreakType.MEETING)
+# Prefix stored in AttendanceBreak.reason once the employee has labelled a break.
+EMPLOYEE_LABEL_PREFIX = "label:"
+
+
+def _without_hidden_breaks(days: list[AttendanceDay], employee: EmployeeProfile | None) -> list:
+    """Attendance days as responses, with breaks left out when break tracking is off for the employee."""
+    if employee_tracks_breaks(employee):
+        return days
+    hidden = []
+    for day in days:
+        resp = AttendanceResponse.model_validate(day)
+        hidden.append(resp.model_copy(update={"breaks": [], "total_break_minutes": 0}))
+    return hidden
 
 
 def _checked_event_time(occurred_at: datetime | None, now: datetime) -> datetime:
@@ -352,6 +372,11 @@ async def start_break(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AttendanceBreak:
     """Begins a categorized break (Lunch, Coffee, Personal, Meeting)."""
+    if not employee_tracks_breaks(current_emp):
+        raise HTTPException(status_code=403, detail=BREAKS_OFF_DETAIL)
+    manual = str(payload.source.value if isinstance(payload.source, BreakSource) else payload.source) == "MANUAL"
+    if manual and payload.break_type not in EMPLOYEE_BREAK_TYPES:
+        raise HTTPException(status_code=400, detail="Choose Meeting or Lunch")
     now = datetime.now(UTC)
     event_timestamp = _checked_event_time(payload.occurred_at, now)
 
@@ -469,11 +494,12 @@ async def get_current_attendance_status(
     res = await db.execute(stmt)
     att_day = res.scalars().first()
 
+    tracks_breaks = employee_tracks_breaks(current_emp)
     if not att_day or not att_day.shift_start:
-        return CurrentAttendanceStatusResponse(mode="CLOCKED_OUT")
+        return CurrentAttendanceStatusResponse(mode="CLOCKED_OUT", break_tracking_enabled=tracks_breaks)
 
-    # Check open breaks
-    active_break = next((b for b in att_day.breaks if b.end_time is None), None)
+    # Check open breaks (none are reported while break tracking is off)
+    active_break = next((b for b in att_day.breaks if b.end_time is None), None) if tracks_breaks else None
 
     # Latest CLOCK_IN/OUT wins — shift_end alone is wrong after same-day re-login.
     ordered_ev = sorted(att_day.events or [], key=lambda e: e.timestamp or datetime.min.replace(tzinfo=UTC))
@@ -500,10 +526,11 @@ async def get_current_attendance_status(
         shift_end=att_day.shift_end,
         current_break=break_resp,
         total_work_minutes=att_day.total_work_minutes,
-        total_break_minutes=att_day.total_break_minutes,
+        total_break_minutes=att_day.total_break_minutes if tracks_breaks else 0,
         late_minutes=att_day.late_minutes,
         status=att_day.status,
         is_wfh=att_day.is_wfh,
+        break_tracking_enabled=tracks_breaks,
     )
 
 
@@ -609,6 +636,10 @@ async def sync_offline_attendance(
             db.add(ev)
             inserted_count += 1
         elif item.action == "BREAK_START":
+            if not employee_tracks_breaks(current_emp):
+                # Break tracking is off for this employee: accept the event so the app drops it.
+                duplicate_count += 1
+                continue
             # Skip starting another break while one is already open
             open_res = await db.execute(
                 select(AttendanceBreak).where(
@@ -695,6 +726,8 @@ async def list_employee_breaks(
     work_date: date = Query(..., description="Local work date YYYY-MM-DD"),
 ) -> list[AttendanceBreak]:
     """List recorded breaks for one employee on one day (portal attendance UI)."""
+    if not employee_tracks_breaks(await db.get(EmployeeProfile, target_emp_id)):
+        return []
     day_res = await db.execute(
         select(AttendanceDay).where(
             AttendanceDay.employee_id == target_emp_id,
@@ -710,6 +743,36 @@ async def list_employee_breaks(
         .order_by(AttendanceBreak.start_time)
     )
     return list(breaks_res.scalars().all())
+
+
+@router.post("/breaks/{break_id}/label", response_model=AttendanceBreakResponse)
+async def label_own_break(
+    break_id: uuid.UUID,
+    payload: BreakLabelRequest,
+    current_emp: Annotated[EmployeeProfile, Depends(get_current_employee_profile)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AttendanceBreak:
+    """Employee says what a break was: Lunch (taken off worked hours) or Meeting (counted as work)."""
+    res = await db.execute(
+        select(AttendanceBreak)
+        .options(selectinload(AttendanceBreak.attendance_day))
+        .where(AttendanceBreak.id == break_id)
+    )
+    br = res.scalars().first()
+    if br is None or br.attendance_day is None or br.attendance_day.employee_id != current_emp.id:
+        raise HTTPException(status_code=404, detail="Break not found")
+    if br.attendance_day.work_date < local_work_date(datetime.now(UTC)) - timedelta(days=2):
+        raise HTTPException(status_code=400, detail="Breaks older than two days can only be changed by an admin")
+    if (br.reason or "").startswith("Admin kept"):
+        raise HTTPException(status_code=400, detail="An admin already confirmed this break")
+    chosen = BreakType(payload.break_type)
+    br.break_type = chosen
+    br.is_paid = chosen == BreakType.MEETING
+    br.reason = f"{EMPLOYEE_LABEL_PREFIX}{chosen.value}"
+    await db.commit()
+    await recalculate_attendance_day(db, br.attendance_day_id)
+    await db.refresh(br)
+    return br
 
 
 @router.post("/breaks/{break_id}/admin", response_model=AttendanceBreakResponse)
@@ -1013,7 +1076,7 @@ async def get_own_attendance_history(
         .limit(limit)
     )
     result = await db.execute(stmt)
-    return list(result.scalars().all())
+    return _without_hidden_breaks(list(result.scalars().all()), current_emp)
 
 
 @router.get("/employee/{employee_id}", response_model=list[AttendanceResponse])
@@ -1032,4 +1095,4 @@ async def get_employee_attendance(
         .limit(limit)
     )
     result = await db.execute(stmt)
-    return list(result.scalars().all())
+    return _without_hidden_breaks(list(result.scalars().all()), await db.get(EmployeeProfile, target_emp_id))

@@ -12,6 +12,7 @@ from app.api.v1.endpoints import (
     departments,
     devices,
     employees,
+    guard,
     health,
     leave,
     locations,
@@ -41,6 +42,7 @@ api_router.include_router(locations.router, prefix="/locations", tags=["Location
 api_router.include_router(activity.router, prefix="/activity", tags=["Computer Activity"])
 api_router.include_router(os_events.router, prefix="/os-events", tags=["OS Session Monitoring"])
 api_router.include_router(presence.router, prefix="/presence", tags=["Employee Presence"])
+api_router.include_router(guard.router, prefix="/guard", tags=["WorkPulse Guard"])
 api_router.include_router(leave.router, prefix="/leave", tags=["Leave Management"])
 api_router.include_router(devices.router, prefix="/devices", tags=["Device Management"])
 api_router.include_router(releases.router, prefix="/releases", tags=["Application Releases"])

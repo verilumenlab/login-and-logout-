@@ -59,6 +59,7 @@ from app.schemas.presence import (
 from app.core.office_policy import SLEEP_LOGOUT_AFTER
 from app.services.attendance_engine import (
     determine_work_date_for_clock_in,
+    employee_tracks_breaks,
     ensure_utc,
     finalize_break,
     is_clock_in,
@@ -928,11 +929,13 @@ def _clamp_session_to_work_date(
 
 
 def _break_minutes_between(breaks, start: datetime | None, end: datetime | None, now: datetime) -> int:
-    """Minutes of break time inside [start, end]; an open break runs until now."""
+    """Minutes of unpaid break time inside [start, end]; an open break runs until now."""
     if start is None or end is None or end <= start:
         return 0
     total = 0.0
     for br in breaks or []:
+        if getattr(br, "is_paid", False):
+            continue  # meetings count as work
         b_start = ensure_utc(br.start_time)
         if b_start is None:
             continue
@@ -1343,7 +1346,7 @@ async def repair_evening_sleep_logouts(
                 start = ensure_utc(day.shift_start) or close_at
                 span = max(0, int((close_at - start).total_seconds() // 60))
                 day.total_work_minutes = max(
-                    0, span - _break_minutes_between(day.breaks, start, close_at, close_at)
+                    0, span - _break_minutes_between(day.breaks if day.total_break_minutes else [], start, close_at, close_at)
                 )
                 await db.flush()
 
@@ -1485,9 +1488,11 @@ async def get_presence_days(
         row.wifi_networks = wifi_names
 
         if att is not None:
-            breaks = list(att.breaks or [])
+            breaks = list(att.breaks or []) if employee_tracks_breaks(employee) else []
             row.break_count = len(breaks)
-            row.total_break_minutes = att.total_break_minutes or 0
+            row.total_break_minutes = (att.total_break_minutes or 0) if breaks else 0
+            _ds, _de = local_day_bounds(work_date)
+            row.unpaid_break_minutes = _break_minutes_between(breaks, _ds, min(_de, now), now)
             # Merge break start/end into the same timeline managers see under Attendance history.
             break_rows: list[PresenceBreakOut] = []
             for br in breaks:
@@ -1511,6 +1516,10 @@ async def get_presence_days(
                         reason=reason,
                         is_paid=bool(br.is_paid),
                         admin_kept=admin_kept,
+                        needs_label=end_at is not None
+                        and not admin_kept
+                        and not str(br.reason or "").startswith("label:")
+                        and btype not in ("LUNCH", "MEETING"),
                     )
                 )
                 row.events.append(
@@ -1601,7 +1610,7 @@ async def get_presence_days(
                 )
                 row.first_login = start
                 row.worked_minutes = max(
-                    0, mins - _break_minutes_between(att.breaks, start, min(now, local_day_bounds(work_date)[1]), now)
+                    0, mins - _break_minutes_between(att.breaks if employee_tracks_breaks(employee) else [], start, min(now, local_day_bounds(work_date)[1]), now)
                 )
             else:
                 start, end, mins = _clamp_session_to_work_date(
@@ -1613,7 +1622,7 @@ async def get_presence_days(
                 )
                 row.first_login = start
                 row.last_logout = end
-                row.worked_minutes = max(0, mins - _break_minutes_between(att.breaks, start, end, now))
+                row.worked_minutes = max(0, mins - _break_minutes_between(att.breaks if employee_tracks_breaks(employee) else [], start, end, now))
                 if leave_reason:
                     row.logout_reason = leave_reason
                     row.logout_note = _logout_note_for_reason(leave_reason)
@@ -1797,8 +1806,11 @@ async def get_team_presence(
             if now < eod_today and logout_for_hours is not None and logout_for_hours > now:
                 logout_for_hours = None
 
-            row.break_count = len(att.breaks or []) if getattr(att, "breaks", None) is not None else 0
-            row.total_break_minutes = int(att.total_break_minutes or 0)
+            row.break_count = len(att.breaks or []) if employee_tracks_breaks(emp) else 0
+            row.total_break_minutes = int(att.total_break_minutes or 0) if row.break_count else 0
+            if row.break_count:
+                _ds, _de = local_day_bounds(work_date)
+                row.unpaid_break_minutes = _break_minutes_between(att.breaks, _ds, min(_de, now), now)
 
             ordered = sorted(att.events or [], key=lambda e: ensure_utc(e.timestamp) or now)
             last_is_in = bool(ordered) and is_clock_in(ordered[-1].event_type)
@@ -1823,7 +1835,7 @@ async def get_team_presence(
                 )
                 row.first_login = start
                 row.worked_minutes = max(
-                    0, mins - _break_minutes_between(att.breaks, start, min(now, local_day_bounds(work_date)[1]), now)
+                    0, mins - _break_minutes_between(att.breaks if employee_tracks_breaks(emp) else [], start, min(now, local_day_bounds(work_date)[1]), now)
                 )
             else:
                 row.status = "LOGGED_OUT"
@@ -1836,7 +1848,7 @@ async def get_team_presence(
                 )
                 row.first_login = start
                 row.last_logout = end
-                row.worked_minutes = max(0, mins - _break_minutes_between(att.breaks, start, end, now))
+                row.worked_minutes = max(0, mins - _break_minutes_between(att.breaks if employee_tracks_breaks(emp) else [], start, end, now))
                 flags = _workday_fields_from_day(att)
                 if leave_reason:
                     row.logout_reason = leave_reason

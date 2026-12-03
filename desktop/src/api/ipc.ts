@@ -70,6 +70,21 @@ type WorkpulseBridge = {
   }>;
   setUpdateContext?: (ctx: { deviceId?: string | null; channel?: string }) => Promise<unknown>;
   onUpdateStatus?: (callback: (payload: UpdateStatusPayload) => void) => () => void;
+  setGuardPolicy?: (policy: unknown) => Promise<void>;
+  getGuardEnvironment?: () => Promise<GuardEnvironment>;
+  drainGuardAlerts?: () => Promise<GuardQueuedAlert[]>;
+  requeueGuardAlerts?: (alerts: GuardQueuedAlert[]) => Promise<void>;
+  onGuardAlertQueued?: (callback: (payload: { kind: string }) => void) => () => void;
+};
+
+export type GuardEnvironment = { is_virtual_machine: boolean; remote_session: boolean };
+export type GuardQueuedAlert = {
+  client_event_id: string;
+  kind: string;
+  occurred_at: string;
+  device_id?: string | null;
+  detail?: string | null;
+  metadata?: Record<string, unknown> | null;
 };
 
 export type PostUpdateRelogin = {
@@ -354,4 +369,51 @@ export async function setUpdateContext(ctx: {
   } catch (e) {
     console.warn('[IPC] setUpdateContext failed:', e);
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// WorkPulse guard (main-process checks, alarm, alert queue)
+// ---------------------------------------------------------------------------
+
+export async function setGuardPolicy(policy: unknown): Promise<void> {
+  const wp = bridge();
+  if (!wp?.setGuardPolicy) return;
+  try {
+    await wp.setGuardPolicy(policy);
+  } catch (e) {
+    console.warn('[IPC] setGuardPolicy failed:', e);
+  }
+}
+
+export async function getGuardEnvironment(): Promise<GuardEnvironment> {
+  const wp = bridge();
+  try {
+    return (await wp?.getGuardEnvironment?.()) || { is_virtual_machine: false, remote_session: false };
+  } catch {
+    return { is_virtual_machine: false, remote_session: false };
+  }
+}
+
+export async function drainGuardAlerts(): Promise<GuardQueuedAlert[]> {
+  const wp = bridge();
+  try {
+    return (await wp?.drainGuardAlerts?.()) || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function requeueGuardAlerts(alerts: GuardQueuedAlert[]): Promise<void> {
+  const wp = bridge();
+  try {
+    await wp?.requeueGuardAlerts?.(alerts);
+  } catch {
+    // ignore
+  }
+}
+
+export function onGuardAlertQueued(callback: (payload: { kind: string }) => void): () => void {
+  const wp = bridge();
+  return wp?.onGuardAlertQueued ? wp.onGuardAlertQueued(callback) : () => undefined;
 }

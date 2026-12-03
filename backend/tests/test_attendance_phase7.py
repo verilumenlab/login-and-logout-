@@ -284,7 +284,7 @@ async def test_late_arrival_calculation(client: AsyncClient, setup_attendance_en
 @pytest.mark.asyncio
 async def test_breaks_lifecycle_and_net_duration(client: AsyncClient, setup_attendance_env):
     """
-    Scenario: Shift with lunch (45m) and coffee (15m).
+    Scenario: Shift with lunch (45m) and a meeting (15m).
     Gross = 8 hours (480m).
     Breaks are recorded for display only and are NOT deducted from worked time.
     """
@@ -323,7 +323,7 @@ async def test_breaks_lifecycle_and_net_duration(client: AsyncClient, setup_atte
     t_b2_start = datetime(2026, 11, 18, 15, 0, tzinfo=UTC)
     b2 = await client.post(
         "/api/v1/attendance/break/start",
-        json={"break_type": "COFFEE", "occurred_at": t_b2_start.isoformat()},
+        json={"break_type": "MEETING", "occurred_at": t_b2_start.isoformat()},
         headers=headers,
     )
     assert b2.status_code == 201
@@ -345,8 +345,8 @@ async def test_breaks_lifecycle_and_net_duration(client: AsyncClient, setup_atte
         headers=headers,
     )
     out_data = out_resp.json()
-    assert out_data["total_break_minutes"] == 60  # 45m lunch + 15m coffee
-    assert out_data["total_work_minutes"] == 420  # 8h login→logout minus 60m of breaks
+    assert out_data["total_break_minutes"] == 60  # 45m lunch + 15m meeting
+    assert out_data["total_work_minutes"] == 435  # 8h minus the 45m lunch; the meeting counts as work
 
 
 # ============================================================================

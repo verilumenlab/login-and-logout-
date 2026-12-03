@@ -11,10 +11,14 @@ import {
   Palmtree,
   Briefcase,
   Wifi,
+  Users,
+  Utensils,
+  BellRing,
 } from 'lucide-react';
 
-import { getLeaveBalances, getPresenceSummary } from '../api/backend';
+import { EmployeeBreakLabel, GuardReason, getLeaveBalances, getPresenceSummary, labelBreak } from '../api/backend';
 import { BreakTrackerStatus } from '../presence/usePresenceTracker';
+import { GuardState } from '../guard/useGuard';
 import { LeaveBalance, PresenceMonthSummary, UserSession } from '../types';
 import { formatDays, formatDuration, formatMonth, formatTime, monthKey } from '../utils/format';
 
@@ -22,6 +26,7 @@ interface DashboardScreenProps {
   session: UserSession;
   dataVersion: number;
   breakStatus?: BreakTrackerStatus;
+  guard?: GuardState;
   /** Local tracker logged-in flag — used when server summary is still stale. */
   trackerLoggedIn?: boolean | null;
   onWorkLogin?: () => Promise<void>;
@@ -37,6 +42,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   session,
   dataVersion,
   breakStatus,
+  guard,
   trackerLoggedIn,
   onWorkLogin,
   onWorkLogout,
@@ -49,6 +55,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<'login' | 'logout' | null>(null);
+  const [answering, setAnswering] = useState<string | null>(null);
 
   const load = useCallback(async (soft = false) => {
     if (!soft) setLoading(true);
@@ -93,6 +100,30 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     return () => window.clearInterval(id);
   }, [summary?.today?.is_logged_in]);
 
+  const answerBreak = async (breakId: string, label: EmployeeBreakLabel) => {
+    setAnswering(breakId);
+    try {
+      await labelBreak(breakId, label);
+      await load(true);
+    } catch (err: any) {
+      setError(err?.message || 'Could not save your answer');
+    } finally {
+      setAnswering(null);
+    }
+  };
+
+  const answerAlert = async (alertId: string, reason: GuardReason) => {
+    if (!guard) return;
+    setAnswering(alertId);
+    try {
+      await guard.answer(alertId, reason);
+    } catch (err: any) {
+      setError(err?.message || 'Could not save your answer');
+    } finally {
+      setAnswering(null);
+    }
+  };
+
   const shiftMonth = (delta: number) => {
     const [y, m] = month.split('-').map(Number);
     setMonth(monthKey(new Date(y, m - 1 + delta, 1)));
@@ -102,6 +133,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const isWorking = Boolean(today?.is_logged_in) || trackerLoggedIn === true;
   const liveBreakMinutes = breakStatus?.isOnBreak ? breakStatus.breakElapsedMinutes || 0 : 0;
   const todayBreakMinutes = (today?.total_break_minutes || 0) + liveBreakMinutes;
+  // Only Lunch / away time is taken off worked hours; meetings count as work.
+  const todayUnpaidBreakMinutes =
+    (today?.unpaid_break_minutes ?? today?.total_break_minutes ?? 0) + liveBreakMinutes;
+  const todayBreaks = today?.breaks || [];
+  const lunchMinutes = todayBreaks
+    .filter((b) => b.break_type === 'LUNCH')
+    .reduce((sum, b) => sum + (b.duration_minutes || 0), 0);
+  const meetingMinutes = todayBreaks
+    .filter((b) => b.break_type === 'MEETING')
+    .reduce((sum, b) => sum + (b.duration_minutes || 0), 0);
+  const breaksToLabel = todayBreaks.filter((b) => b.needs_label);
   // Worked = login→logout span minus break time.
   const spanMinutes = (() => {
     if (!today?.first_login) return today?.worked_minutes ?? 0;
@@ -119,10 +161,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       return Math.max(0, (end - start) / 60000);
     }
     // Server minutes already exclude breaks; add them back so the subtraction below is not doubled.
-    return (today.worked_minutes ?? 0) + (today.total_break_minutes || 0);
+    return (today.worked_minutes ?? 0) + (today.unpaid_break_minutes ?? today.total_break_minutes ?? 0);
   })();
   const todayMinutes = today?.first_login
-    ? Math.max(0, spanMinutes - todayBreakMinutes)
+    ? Math.max(0, spanMinutes - todayUnpaidBreakMinutes)
     : spanMinutes;
 
   const todayBreakCount = (today?.break_count || 0) + (breakStatus?.isOnBreak ? 1 : 0);
@@ -163,6 +205,61 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       </div>
 
       {error && <div className="alert-error text-xs">{error}</div>}
+
+      {(breaksToLabel.length > 0 || (guard?.openAlerts.length ?? 0) > 0) && (
+        <div className="card answer-card">
+          <div className="card-title-row">
+            <span className="card-title">
+              <BellRing className="icon-xs" /> Where were you?
+            </span>
+            <span className="badge badge-warning">{breaksToLabel.length + (guard?.openAlerts.length ?? 0)}</span>
+          </div>
+          <p className="hint-row">Choose Meeting (counts as work) or Lunch (taken off your hours).</p>
+          {breaksToLabel.map((b) => (
+            <div key={b.id} className="answer-row">
+              <span className="answer-text">
+                Break {formatTime(b.start_time)}–{formatTime(b.end_time)}
+                {b.duration_minutes ? ` · ${formatDuration(b.duration_minutes)}` : ''}
+              </span>
+              <span className="answer-actions">
+                {(['MEETING', 'LUNCH'] as EmployeeBreakLabel[]).map((label) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={answering === b.id}
+                    onClick={() => void answerBreak(b.id, label)}
+                  >
+                    {label === 'MEETING' ? <Users className="icon-xs" /> : <Utensils className="icon-xs" />}{' '}
+                    {label === 'MEETING' ? 'Meeting' : 'Lunch'}
+                  </button>
+                ))}
+              </span>
+            </div>
+          ))}
+          {guard?.openAlerts.map((a) => (
+            <div key={a.id} className="answer-row">
+              <span className="answer-text">
+                {formatTime(a.occurred_at)} · {a.detail || 'WorkPulse check'}
+              </span>
+              <span className="answer-actions">
+                {(['IN_MEETING', 'LUNCH'] as GuardReason[]).map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={answering === a.id}
+                    onClick={() => void answerAlert(a.id, reason)}
+                  >
+                    {reason === 'IN_MEETING' ? <Users className="icon-xs" /> : <Utensils className="icon-xs" />}{' '}
+                    {reason === 'IN_MEETING' ? 'Meeting' : 'Lunch'}
+                  </button>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="card today-card dash-today">
         <div className="card-title-row">
@@ -205,6 +302,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="kv-value">{formatDuration(todayBreakMinutes)}</div>
           </div>
         </div>
+        {(lunchMinutes > 0 || meetingMinutes > 0) && (
+          <div className="hint-row">
+            <Utensils className="icon-xs" /> Lunch {formatDuration(lunchMinutes)} (taken off hours) ·{' '}
+            <Users className="icon-xs" /> Meeting {formatDuration(meetingMinutes)} (counts as work)
+          </div>
+        )}
 
         {today?.first_wifi_connected_at && (
           <div className="hint-row">

@@ -86,6 +86,8 @@ class PresenceBreakOut(BaseModel):
     reason: str | None = None
     is_paid: bool = False
     admin_kept: bool = False
+    # Ended break the employee has not yet labelled Lunch or Meeting.
+    needs_label: bool = False
 
 
 class PresenceDay(BaseModel):
@@ -96,6 +98,8 @@ class PresenceDay(BaseModel):
     worked_minutes: int = 0
     break_count: int = 0
     total_break_minutes: int = 0
+    # Break minutes taken off worked time (Lunch / away). Meetings are paid and count as work.
+    unpaid_break_minutes: int = 0
     status: str | None = None
     first_wifi_connected_at: datetime | None = None
     wifi_networks: list[str] = Field(default_factory=list)
@@ -142,6 +146,8 @@ class TeamPresenceRow(BaseModel):
     logout_reason: str | None = None  # office_wifi | sleep | shutdown | eod_no_office_wifi | …
     break_count: int = 0
     total_break_minutes: int = 0
+    # Break minutes taken off worked time (Lunch / away). Meetings are paid and count as work.
+    unpaid_break_minutes: int = 0
     # Structured workday outcome from office policy.
     workday_status: str | None = None  # EARLY_LOGOUT | COMPLETED_9H | AUTO_LOGOUT | …
     confirmation_status: str | None = None  # CONFIRMED | NO_RESPONSE | EXTENSION_ENDED | EOD_IDLE | …

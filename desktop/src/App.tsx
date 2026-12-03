@@ -27,6 +27,7 @@ import { Navigation } from './components/Navigation';
 import { UpdateBanner } from './components/UpdateBanner';
 import { LoginScreen } from './screens/LoginScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
+import { useGuard } from './guard/useGuard';
 import { PresenceScreen } from './screens/PresenceScreen';
 import { LeaveScreen } from './screens/LeaveScreen';
 
@@ -103,6 +104,7 @@ export default function App() {
     recordWorkLogout,
     syncWorkStartFromServer,
   } = usePresenceTracker(device, session !== null, handleSessionExpired, session, setNotice, setWorkdayCheck);
+  const guard = useGuard(session !== null, device?.device_id ?? null, status.isLoggedIn);
 
   const handleLogin = (newSession: UserSession) => {
     bindQueueToUser(newSession.user_id);
@@ -273,6 +275,7 @@ export default function App() {
             session={session}
             dataVersion={dataVersion}
             breakStatus={breakStatus}
+            guard={guard}
             trackerLoggedIn={status.isLoggedIn}
             onWorkLogin={recordWorkLogin}
             onWorkLogout={handleWorkLogoutClick}

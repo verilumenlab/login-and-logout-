@@ -18,7 +18,8 @@ const BREAK_QUEUE_FILE = 'break-break-queue.json';
 const MAX_QUEUE = 500;
 
 /** Match desktop/src/attendance/breakTracker.ts */
-const IDLE_BREAK_START_SECONDS = 10 * 60;
+/** Idle seconds before an automatic idle break; set from the server policy (per employee). */
+let IDLE_BREAK_START_SECONDS = 10 * 60;
 const IDLE_BREAK_END_SECONDS = 60;
 const IDLE_POLL_MS = 15_000;
 
@@ -231,6 +232,11 @@ function ensureIdleWatcher() {
   if (typeof idleTimer.unref === 'function') idleTimer.unref();
 }
 
+function setIdleBreakStartSeconds(seconds) {
+  const value = Number(seconds);
+  if (Number.isFinite(value) && value >= 60) IDLE_BREAK_START_SECONDS = Math.round(value);
+}
+
 /** Record that the employee closed/quit the app while still on the clock. */
 function recordAppCloseBreak() {
   const session = getSession();
@@ -278,6 +284,9 @@ module.exports = {
   saveQueue,
   getSystemIdleSeconds,
   emitBreakAway,
-  IDLE_BREAK_START_SECONDS,
+  get IDLE_BREAK_START_SECONDS() {
+    return IDLE_BREAK_START_SECONDS;
+  },
   IDLE_BREAK_END_SECONDS,
+  setIdleBreakStartSeconds,
 };

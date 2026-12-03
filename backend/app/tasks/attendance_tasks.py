@@ -75,3 +75,17 @@ def missing_login_alert() -> dict[str, Any]:
     except Exception:
         logger.exception("Missing login queue failed")
         raise
+
+
+@celery_app.task(name="tasks.attendance.guard_silent_devices")
+def guard_silent_devices() -> dict[str, Any]:
+    """Every ~10 minutes: alert on work-logged-in laptops that stopped checking in."""
+    from app.services.guard_service import detect_silent_devices
+
+    async def _execute():
+        async with AsyncSessionLocal() as db:
+            return await detect_silent_devices(db)
+
+    raised = run_async(_execute())
+    logger.info("Guard silent devices: %s alert(s)", raised)
+    return {"raised": raised}

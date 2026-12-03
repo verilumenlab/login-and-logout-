@@ -1028,3 +1028,18 @@ textarea.field { resize: vertical; }
   font-weight: 700;
   color: #334155;
 }
+
+/* "Where were you?" — employee answers Meeting or Lunch */
+.answer-card { border-left: 3px solid #f59e0b; }
+.answer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 12px;
+}
+.answer-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.answer-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.answer-actions .btn { display: inline-flex; align-items: center; gap: 4px; }

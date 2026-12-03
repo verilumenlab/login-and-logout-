@@ -59,6 +59,11 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.attendance.missing_login_alert",
         "schedule": crontab(minute="*/10"),
     },
+    # Logged-in laptops that stopped checking in (WorkPulse killed / uninstalled / blocked).
+    "guard-silent-devices": {
+        "task": "tasks.attendance.guard_silent_devices",
+        "schedule": crontab(minute="*/10"),
+    },
 }
 
 # Autodiscover tasks
