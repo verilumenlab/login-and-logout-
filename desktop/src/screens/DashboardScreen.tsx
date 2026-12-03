@@ -214,48 +214,65 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </span>
             <span className="badge badge-warning">{breaksToLabel.length + (guard?.openAlerts.length ?? 0)}</span>
           </div>
-          <p className="hint-row">Choose Meeting (counts as work) or Lunch (taken off your hours).</p>
+          <p className="answer-lead">Tap one option. Only Meeting or Lunch are allowed.</p>
           {breaksToLabel.map((b) => (
-            <div key={b.id} className="answer-row">
-              <span className="answer-text">
-                Break {formatTime(b.start_time)}–{formatTime(b.end_time)}
+            <div key={b.id} className="answer-block">
+              <div className="answer-meta">
+                Away {formatTime(b.start_time)}–{formatTime(b.end_time)}
                 {b.duration_minutes ? ` · ${formatDuration(b.duration_minutes)}` : ''}
-              </span>
-              <span className="answer-actions">
-                {(['MEETING', 'LUNCH'] as EmployeeBreakLabel[]).map((label) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={answering === b.id}
-                    onClick={() => void answerBreak(b.id, label)}
-                  >
-                    {label === 'MEETING' ? <Users className="icon-xs" /> : <Utensils className="icon-xs" />}{' '}
-                    {label === 'MEETING' ? 'Meeting' : 'Lunch'}
-                  </button>
-                ))}
-              </span>
+              </div>
+              <div className="answer-choice-grid">
+                <button
+                  type="button"
+                  className="answer-choice meeting"
+                  disabled={answering === b.id}
+                  onClick={() => void answerBreak(b.id, 'MEETING')}
+                >
+                  <Users className="icon-sm" />
+                  <strong>Meeting</strong>
+                  <span>Counts as work</span>
+                </button>
+                <button
+                  type="button"
+                  className="answer-choice lunch"
+                  disabled={answering === b.id}
+                  onClick={() => void answerBreak(b.id, 'LUNCH')}
+                >
+                  <Utensils className="icon-sm" />
+                  <strong>Lunch</strong>
+                  <span>Taken off hours</span>
+                </button>
+              </div>
             </div>
           ))}
           {guard?.openAlerts.map((a) => (
-            <div key={a.id} className="answer-row">
-              <span className="answer-text">
-                {formatTime(a.occurred_at)} · {a.detail || 'WorkPulse check'}
-              </span>
-              <span className="answer-actions">
-                {(['IN_MEETING', 'LUNCH'] as GuardReason[]).map((reason) => (
-                  <button
-                    key={reason}
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={answering === a.id}
-                    onClick={() => void answerAlert(a.id, reason)}
-                  >
-                    {reason === 'IN_MEETING' ? <Users className="icon-xs" /> : <Utensils className="icon-xs" />}{' '}
-                    {reason === 'IN_MEETING' ? 'Meeting' : 'Lunch'}
-                  </button>
-                ))}
-              </span>
+            <div key={a.id} className="answer-block">
+              <div className="answer-meta">
+                Check {formatTime(a.occurred_at)}
+                {a.detail ? ` · ${a.detail}` : ''}
+              </div>
+              <div className="answer-choice-grid">
+                <button
+                  type="button"
+                  className="answer-choice meeting"
+                  disabled={answering === a.id}
+                  onClick={() => void answerAlert(a.id, 'IN_MEETING')}
+                >
+                  <Users className="icon-sm" />
+                  <strong>Meeting</strong>
+                  <span>I was in a meeting</span>
+                </button>
+                <button
+                  type="button"
+                  className="answer-choice lunch"
+                  disabled={answering === a.id}
+                  onClick={() => void answerAlert(a.id, 'LUNCH')}
+                >
+                  <Utensils className="icon-sm" />
+                  <strong>Lunch</strong>
+                  <span>I was at lunch</span>
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -303,9 +320,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
         </div>
         {(lunchMinutes > 0 || meetingMinutes > 0) && (
-          <div className="hint-row">
-            <Utensils className="icon-xs" /> Lunch {formatDuration(lunchMinutes)} (taken off hours) ·{' '}
-            <Users className="icon-xs" /> Meeting {formatDuration(meetingMinutes)} (counts as work)
+          <div className="break-split-row">
+            <span className="break-chip lunch">
+              <Utensils className="icon-xs" /> Lunch {formatDuration(lunchMinutes)}
+              <em>off hours</em>
+            </span>
+            <span className="break-chip meeting">
+              <Users className="icon-xs" /> Meeting {formatDuration(meetingMinutes)}
+              <em>as work</em>
+            </span>
           </div>
         )}
 

@@ -133,9 +133,9 @@ export default function MonitoringPage() {
           <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Siren className="w-6 h-6 text-rose-600" /> Monitoring
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Alerts from the WorkPulse desktop app while employees are logged in to work. Employees answer with
-            Meeting or Lunch; you accept or mark a violation.
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
+            Live checks from employee laptops. Staff reply with <strong>Meeting</strong> or{' '}
+            <strong>Lunch</strong> — then you Accept or mark a Violation.
           </p>
         </div>
         <button
@@ -325,7 +325,7 @@ export default function MonitoringPage() {
                             type="button"
                             disabled={busyId === a.id}
                             onClick={() => void review(a, 'APPROVED')}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" /> Accept
                           </button>
@@ -333,7 +333,7 @@ export default function MonitoringPage() {
                             type="button"
                             disabled={busyId === a.id}
                             onClick={() => void review(a, 'REJECTED')}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                           >
                             <XCircle className="w-3.5 h-3.5" /> Violation
                           </button>
