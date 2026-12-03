@@ -187,7 +187,7 @@ function createWindow() {
   win.once('ready-to-show', reveal);
   setTimeout(reveal, 4000);
 
-  // Windows sign-out / shutdown: not the employee stopping the app, so no alarm.
+  // Windows sign-out / shutdown: not the employee stopping the app.
   win.on('session-end', () => guard.disarm());
 
   // X / Alt+F4 → background (tray), not quit.

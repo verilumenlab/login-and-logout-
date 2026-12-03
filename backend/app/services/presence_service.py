@@ -58,6 +58,8 @@ from app.schemas.presence import (
 )
 from app.core.office_policy import SLEEP_LOGOUT_AFTER
 from app.services.attendance_engine import (
+    apply_auto_lunch_if_needed,
+    break_needs_employee_label,
     determine_work_date_for_clock_in,
     employee_tracks_breaks,
     ensure_utc,
@@ -1467,6 +1469,7 @@ async def get_presence_days(
         events_by_date[local_work_date(occurred)].append(ev)
 
     rows: list[PresenceDay] = []
+    day_ids_to_recalc: set[uuid.UUID] = set()
     for work_date in sorted(set(day_map) | set(events_by_date), reverse=True):
         att = day_map.get(work_date)
         day_events = events_by_date.get(work_date, [])
@@ -1489,6 +1492,9 @@ async def get_presence_days(
 
         if att is not None:
             breaks = list(att.breaks or []) if employee_tracks_breaks(employee) else []
+            for br in breaks:
+                if apply_auto_lunch_if_needed(br, now=now):
+                    day_ids_to_recalc.add(br.attendance_day_id)
             row.break_count = len(breaks)
             row.total_break_minutes = (att.total_break_minutes or 0) if breaks else 0
             _ds, _de = local_day_bounds(work_date)
@@ -1516,10 +1522,7 @@ async def get_presence_days(
                         reason=reason,
                         is_paid=bool(br.is_paid),
                         admin_kept=admin_kept,
-                        needs_label=end_at is not None
-                        and not admin_kept
-                        and not str(br.reason or "").startswith("label:")
-                        and btype not in ("LUNCH", "MEETING"),
+                        needs_label=break_needs_employee_label(br),
                     )
                 )
                 row.events.append(
@@ -1634,6 +1637,11 @@ async def get_presence_days(
         elif att is not None:
             row.status = att.status.value if hasattr(att.status, "value") else str(att.status)
         rows.append(row)
+    if day_ids_to_recalc:
+        await db.flush()
+        for day_id in day_ids_to_recalc:
+            await recalculate_attendance_day(db, day_id)
+        await db.commit()
     return rows
 
 

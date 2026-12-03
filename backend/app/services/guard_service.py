@@ -73,12 +73,12 @@ async def build_policy(db: AsyncSession, employee: EmployeeProfile) -> GuardPoli
     require_wifi = settings.GUARD_REQUIRE_OFFICE_WIFI and bool(ssids) and not await _is_wfh_today(db, employee.id)
     return GuardPolicy(
         idle_break_minutes=max(1, int(employee.idle_break_minutes or settings.GUARD_IDLE_BREAK_MINUTES)),
-        checks_per_hour=max(1, settings.GUARD_CHECKS_PER_HOUR),
+        checks_per_hour=max(0, settings.GUARD_CHECKS_PER_HOUR),
         not_in_use_minutes=max(1, settings.GUARD_NOT_IN_USE_MINUTES),
         require_office_wifi=require_wifi,
         office_ssids=ssids,
         force_volume=settings.GUARD_FORCE_VOLUME,
-        heartbeat_seconds=max(60, settings.GUARD_HEARTBEAT_SECONDS),
+        heartbeat_seconds=max(15, settings.GUARD_HEARTBEAT_SECONDS),
         track_breaks=employee_tracks_breaks(employee),
         server_time=datetime.now(UTC),
     )
@@ -157,7 +157,7 @@ async def _email_manager(db: AsyncSession, employee: EmployeeProfile, alert: Gua
 
 
 async def record_heartbeat(db: AsyncSession, employee: EmployeeProfile, beat: GuardHeartbeatIn) -> int:
-    """Upsert the laptop's check-in; raise clock / multi-device / VM / remote alerts. Returns skew seconds."""
+    """Upsert the laptop check-in. Returns clock_skew_seconds. No laptop sound / ring."""
     now = datetime.now(UTC)
     skew = int(round((_aware(beat.client_time) - now).total_seconds()))
     status = (
@@ -179,72 +179,9 @@ async def record_heartbeat(db: AsyncSession, employee: EmployeeProfile, beat: Gu
     status.app_version = beat.app_version
     status.is_virtual_machine = beat.is_virtual_machine
     status.remote_session = beat.remote_session
+    # Clear any leftover ring flag from older builds — sound is fully disabled.
+    status.pending_ring_at = None
     await db.flush()
-
-    hour = now.strftime("%Y%m%d%H")
-    day = now.strftime("%Y%m%d")
-    if abs(skew) > settings.GUARD_CLOCK_SKEW_SECONDS:
-        await record_alert(
-            db,
-            employee,
-            GuardAlertIn(
-                client_event_id=f"srv:clock:{beat.device_id}:{day}",
-                kind=GuardAlertKind.CLOCK_SKEW,
-                occurred_at=now,
-                device_id=beat.device_id,
-                detail=f"Laptop clock is {abs(skew) // 60} min {abs(skew) % 60} s "
-                f"{'ahead of' if skew > 0 else 'behind'} the server.",
-                metadata={"skew_seconds": skew},
-            ),
-        )
-    if beat.work_logged_in:
-        others = (
-            await db.execute(
-                select(GuardDeviceStatus.device_id).where(
-                    GuardDeviceStatus.employee_id == employee.id,
-                    GuardDeviceStatus.device_id != beat.device_id,
-                    GuardDeviceStatus.work_logged_in.is_(True),
-                    GuardDeviceStatus.last_seen_at >= now - MULTI_DEVICE_WINDOW,
-                )
-            )
-        ).scalars().all()
-        if others:
-            await record_alert(
-                db,
-                employee,
-                GuardAlertIn(
-                    client_event_id=f"srv:multi:{day}",
-                    kind=GuardAlertKind.MULTIPLE_DEVICES,
-                    occurred_at=now,
-                    device_id=beat.device_id,
-                    detail=f"Logged in to work on {len(others) + 1} laptops at the same time.",
-                    metadata={"devices": [beat.device_id, *others]},
-                ),
-            )
-        if beat.is_virtual_machine:
-            await record_alert(
-                db,
-                employee,
-                GuardAlertIn(
-                    client_event_id=f"srv:vm:{beat.device_id}:{day}",
-                    kind=GuardAlertKind.VIRTUAL_MACHINE,
-                    occurred_at=now,
-                    device_id=beat.device_id,
-                    detail="WorkPulse is running inside a virtual machine.",
-                ),
-            )
-        if beat.remote_session:
-            await record_alert(
-                db,
-                employee,
-                GuardAlertIn(
-                    client_event_id=f"srv:rdp:{beat.device_id}:{hour}",
-                    kind=GuardAlertKind.REMOTE_CONTROL,
-                    occurred_at=now,
-                    device_id=beat.device_id,
-                    detail="The laptop is being used through a Remote Desktop session.",
-                ),
-            )
     return skew
 
 

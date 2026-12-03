@@ -120,6 +120,8 @@ function shortTag(deviceId: string): string {
 export function tentativeBreakType(occurredAtIso: string): BreakType {
   const d = new Date(occurredAtIso);
   const hour = d.getHours();
+  // Midday away starts as Lunch; otherwise Personal until the employee picks Meeting/Lunch
+  // (or auto-Lunch after 1 hour on the server).
   if (hour >= LUNCH_WINDOW_START_HOUR && hour < LUNCH_WINDOW_END_HOUR) return 'LUNCH';
   return 'PERSONAL';
 }

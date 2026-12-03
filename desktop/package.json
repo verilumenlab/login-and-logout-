@@ -1,7 +1,7 @@
 {
   "name": "workpulse-employee",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "WorkPulse Employee Windows desktop application",
   "author": "Verilumen Lab",
   "main": "electron/main.cjs",

@@ -113,5 +113,7 @@ class GuardDeviceStatus(Base, UUIDMixin, TenantMixin):
     app_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_virtual_machine: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     remote_session: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Set by admin "call laptop"; cleared when the desktop app consumes it and plays the sound.
+    pending_ring_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     employee: Mapped[EmployeeProfile] = relationship("EmployeeProfile")

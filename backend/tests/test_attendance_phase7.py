@@ -691,6 +691,8 @@ def test_classify_break_type_lunch_and_personal():
 
     evening = datetime(2026, 11, 18, 16, 0, tzinfo=datetime.now().astimezone().tzinfo)
     assert classify_break_type(evening, evening + timedelta(minutes=40)) == BreakType.PERSONAL
+    # Away ≥ 1 hour → Lunch only (no Meeting prompt).
+    assert classify_break_type(evening, evening + timedelta(minutes=60)) == BreakType.LUNCH
     assert classify_break_type(start, None) == BreakType.LUNCH
     assert classify_break_type(evening, None, current_type=BreakType.COFFEE) == BreakType.COFFEE
 

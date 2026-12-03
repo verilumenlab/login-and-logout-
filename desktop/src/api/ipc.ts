@@ -373,7 +373,7 @@ export async function setUpdateContext(ctx: {
 
 
 // ---------------------------------------------------------------------------
-// WorkPulse guard (main-process checks, alarm, alert queue)
+// WorkPulse guard (main-process policy / quiet alert queue)
 // ---------------------------------------------------------------------------
 
 export async function setGuardPolicy(policy: unknown): Promise<void> {
