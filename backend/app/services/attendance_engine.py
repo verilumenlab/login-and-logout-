@@ -232,6 +232,9 @@ def is_clock_out(ev_type: Any) -> bool:
 LUNCH_WINDOW_START_HOUR = 12
 LUNCH_WINDOW_END_HOUR = 14
 LUNCH_MIN_DURATION_MINUTES = 30
+# Away longer than this (or unanswered this long) is Lunch only — no Meeting choice.
+AUTO_LUNCH_AFTER_MINUTES = 60
+EMPLOYEE_LABEL_PREFIX = "label:"
 
 
 def _as_break_type(value: BreakType | str | None) -> BreakType | None:
@@ -253,7 +256,8 @@ def classify_break_type(
 ) -> BreakType:
     """
     Classify break type from start/end times.
-    Long midday away time (>=30m starting 12:00-14:00 local) becomes LUNCH.
+    Away >= 60 minutes is always Lunch.
+    Midday away (>=30m starting 12:00-14:00 local) becomes LUNCH.
     Preserves COFFEE/MEETING. Otherwise PERSONAL (tentative LUNCH at start if midday).
     """
     current = _as_break_type(current_type)
@@ -272,7 +276,10 @@ def classify_break_type(
 
     end = ensure_utc(end_time) or start
     duration_minutes = max(0, int((end - start).total_seconds() / 60))
-    # Long enough: keep client midday LUNCH label, or upgrade when server-local window matches.
+    # No click after a long away → Lunch only.
+    if duration_minutes >= AUTO_LUNCH_AFTER_MINUTES:
+        return BreakType.LUNCH
+    # Midday window: keep client midday LUNCH label, or upgrade when server-local window matches.
     if duration_minutes >= LUNCH_MIN_DURATION_MINUTES and (current == BreakType.LUNCH or in_lunch_window):
         return BreakType.LUNCH
     return BreakType.PERSONAL
@@ -283,6 +290,58 @@ def employee_tracks_breaks(employee: EmployeeProfile | None) -> bool:
     return employee is None or getattr(employee, "track_breaks", True) is not False
 
 
+def break_needs_employee_label(br: AttendanceBreak) -> bool:
+    """True when the employee must pick Meeting or Lunch (short away only)."""
+    if br.end_time is None:
+        return False
+    reason = str(br.reason or "")
+    if reason.startswith("Admin kept") or reason.startswith(EMPLOYEE_LABEL_PREFIX):
+        return False
+    btype = br.break_type.value if hasattr(br.break_type, "value") else str(br.break_type)
+    if btype in ("LUNCH", "MEETING"):
+        return False
+    mins = br.duration_minutes
+    if mins is None:
+        start = ensure_utc(br.start_time)
+        end = ensure_utc(br.end_time)
+        if start and end:
+            mins = max(0, int((end - start).total_seconds() / 60))
+    # Long away is Lunch automatically — never prompt Meeting/Lunch.
+    if mins is not None and mins >= AUTO_LUNCH_AFTER_MINUTES:
+        return False
+    return True
+
+
+def apply_auto_lunch_if_needed(br: AttendanceBreak, *, now: datetime | None = None) -> bool:
+    """
+    If the employee never tapped Meeting/Lunch and the away was (or sat unanswered)
+    longer than 1 hour, lock it as Lunch. Returns True when the row changed.
+    """
+    if br.end_time is None:
+        return False
+    reason = str(br.reason or "")
+    if reason.startswith("Admin kept") or reason.startswith(EMPLOYEE_LABEL_PREFIX):
+        return False
+    btype = br.break_type.value if hasattr(br.break_type, "value") else str(br.break_type)
+    if btype in ("LUNCH", "MEETING"):
+        return False
+    now = ensure_utc(now) or datetime.now(UTC)
+    start = ensure_utc(br.start_time) or now
+    end = ensure_utc(br.end_time) or now
+    duration = br.duration_minutes
+    if duration is None:
+        duration = max(0, int((end - start).total_seconds() / 60))
+    unanswered_minutes = max(0, int((now - end).total_seconds() / 60))
+    # Away ≥ 1 hour, or no Meeting/Lunch tap for ≥ 1 hour after return → Lunch only.
+    if duration < AUTO_LUNCH_AFTER_MINUTES and unanswered_minutes < AUTO_LUNCH_AFTER_MINUTES:
+        return False
+    br.break_type = BreakType.LUNCH
+    br.is_paid = False
+    br.duration_minutes = duration
+    br.reason = f"{EMPLOYEE_LABEL_PREFIX}AUTO_LUNCH_1H"
+    return True
+
+
 def finalize_break(active_break: AttendanceBreak, end_time: datetime) -> AttendanceBreak:
     """Set end time, duration, and lunch reclassification on an open break."""
     t_end = ensure_utc(end_time) or datetime.now(UTC)
@@ -290,11 +349,16 @@ def finalize_break(active_break: AttendanceBreak, end_time: datetime) -> Attenda
     active_break.end_time = t_end
     active_break.duration_minutes = max(0, int((t_end - t_start).total_seconds() / 60))
     source = str(active_break.source or "MANUAL")
-    labelled = str(active_break.reason or "").startswith("label:")
+    labelled = str(active_break.reason or "").startswith(EMPLOYEE_LABEL_PREFIX)
     if source.startswith("AUTO") and not labelled:
         classified = classify_break_type(t_start, t_end, current_type=active_break.break_type)
         active_break.break_type = classified
         active_break.is_paid = classified in (BreakType.COFFEE, BreakType.MEETING)
+        # Away ≥ 1 hour → Lunch only; mark labelled so the app does not ask Meeting/Lunch.
+        if active_break.duration_minutes >= AUTO_LUNCH_AFTER_MINUTES:
+            active_break.break_type = BreakType.LUNCH
+            active_break.is_paid = False
+            active_break.reason = f"{EMPLOYEE_LABEL_PREFIX}AUTO_LUNCH_1H"
     return active_break
 
 

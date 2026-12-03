@@ -1,5 +1,5 @@
 """
-WorkPulse guard: policy, heartbeats (clock / multi-device / VM), alerts with reasons and manager review,
+WorkPulse guard: policy, heartbeats, alerts with reasons and manager review,
 and the server-side check for logged-in laptops that went silent.
 """
 
@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from test_auth_phase3 import setup_auth_environment  # noqa: F401  (pytest fixture)
 
 from app.models.guard import GuardAlert, GuardDeviceStatus
-from app.models.notification import EmailOutbox
 from app.services import guard_service
 
 pytestmark = pytest.mark.asyncio
@@ -38,7 +37,7 @@ async def test_policy_uses_employee_idle_minutes(client: AsyncClient, setup_auth
 
     policy = (await client.get("/api/v1/guard/policy", headers=emp)).json()
     assert policy["idle_break_minutes"] == 10
-    assert policy["checks_per_hour"] >= 1
+    assert policy["checks_per_hour"] >= 0
     assert policy["require_office_wifi"] is False  # no office networks configured in this org
 
     res = await client.put(f"/api/v1/employees/{env['emp1_profile'].id}", headers=hr, json={"idle_break_minutes": 5})
@@ -46,7 +45,7 @@ async def test_policy_uses_employee_idle_minutes(client: AsyncClient, setup_auth
     assert (await client.get("/api/v1/guard/policy", headers=emp)).json()["idle_break_minutes"] == 5
 
 
-async def test_heartbeat_flags_clock_skew_second_laptop_and_vm(
+async def test_heartbeat_records_checkin_without_auto_alerts(
     client: AsyncClient, db_session: AsyncSession, setup_auth_environment: dict
 ):
     env = setup_auth_environment
@@ -57,7 +56,10 @@ async def test_heartbeat_flags_clock_skew_second_laptop_and_vm(
         headers=emp,
         json={"device_id": "laptop-A", "client_time": (now + timedelta(minutes=30)).isoformat(), "work_logged_in": True},
     )
-    assert res.status_code == 200 and res.json()["clock_skew_seconds"] > 1700
+    assert res.status_code == 200
+    body = res.json()
+    assert body["clock_skew_seconds"] > 1700
+    assert "ring" not in body
     res = await client.post(
         "/api/v1/guard/heartbeat",
         headers=emp,
@@ -71,12 +73,8 @@ async def test_heartbeat_flags_clock_skew_second_laptop_and_vm(
             )
         ).scalars()
     )
-    assert {"CLOCK_SKEW", "MULTIPLE_DEVICES", "VIRTUAL_MACHINE"} <= kinds
-    # Serious alerts are emailed to the primary manager, once per kind per day.
-    mails = (
-        await db_session.execute(select(EmailOutbox).where(EmailOutbox.idempotency_key.like("guard:%")))
-    ).scalars().all()
-    assert mails and all(m.recipient_email == env["mgr_email"] for m in mails)
+    # Automatic guard fire / laptop sound are off — heartbeat alone must not create alerts.
+    assert kinds == set()
 
 
 async def test_alert_reason_and_manager_review(client: AsyncClient, setup_auth_environment: dict):

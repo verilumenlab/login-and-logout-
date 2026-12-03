@@ -23,7 +23,7 @@ from app.core.database import get_db
 from app.core.dependencies import require_role
 from app.models.auth import User
 from app.models.employee import EmployeeProfile
-from app.models.guard import GuardAlert, GuardDeviceStatus, GuardReviewStatus
+from app.models.guard import GuardAlert, GuardAlertKind, GuardDeviceStatus, GuardReviewStatus
 from app.schemas.guard import (
     GuardAlertBatchIn,
     GuardAlertBatchOut,
@@ -43,6 +43,15 @@ router = APIRouter()
 
 REVIEWER_ROLES = ("Super Administrator", "Administrator", "HR Manager", "HR", "Manager", "Department Manager")
 MAX_RANGE_DAYS = 93
+# Old watchdog / app-restart prompts — no longer shown; auto-close leftovers.
+OBSOLETE_EMPLOYEE_ALERT_KINDS = frozenset(
+    {
+        GuardAlertKind.GUARD_STOPPED.value,
+        GuardAlertKind.APP_STOPPED.value,
+        "GUARD_STOPPED",
+        "APP_STOPPED",
+    }
+)
 
 
 def _aware(value: datetime) -> datetime:
@@ -89,6 +98,9 @@ async def report_alerts(
     now = datetime.now(UTC)
     inserted = 0
     for alert in payload.alerts:
+        kind = alert.kind.value if hasattr(alert.kind, "value") else str(alert.kind)
+        if kind in OBSOLETE_EMPLOYEE_ALERT_KINDS:
+            continue  # watchdog/restart prompts retired — never store
         if _aware(alert.occurred_at) > now + timedelta(minutes=5):
             alert.occurred_at = now  # never trust a future timestamp from the laptop
         if await guard_service.record_alert(db, current_emp, alert) is not None:
@@ -114,7 +126,27 @@ async def my_alerts(
             .limit(100)
         )
     ).scalars().all()
-    return [GuardAlertOut.model_validate(r) for r in rows]
+    # Close leftover "guard was stopped" prompts so the employee app stops asking Meeting/Lunch.
+    now = datetime.now(UTC)
+    changed = False
+    out: list[GuardAlertOut] = []
+    for r in rows:
+        if (
+            r.kind in OBSOLETE_EMPLOYEE_ALERT_KINDS
+            and r.review_status == GuardReviewStatus.OPEN.value
+        ):
+            r.review_status = GuardReviewStatus.APPROVED.value
+            r.excuse_reason = None
+            r.excuse_note = "auto-closed: obsolete guard-stopped prompt"
+            r.excused_at = now
+            r.reviewed_at = now
+            r.review_note = "Retired alert kind (no employee answer needed)"
+            changed = True
+            continue
+        out.append(GuardAlertOut.model_validate(r))
+    if changed:
+        await db.commit()
+    return out
 
 
 @router.post("/alerts/{alert_id}/excuse", response_model=GuardAlertOut)

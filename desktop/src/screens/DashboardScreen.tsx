@@ -16,9 +16,8 @@ import {
   BellRing,
 } from 'lucide-react';
 
-import { EmployeeBreakLabel, GuardReason, getLeaveBalances, getPresenceSummary, labelBreak } from '../api/backend';
+import { EmployeeBreakLabel, getLeaveBalances, getPresenceSummary, labelBreak } from '../api/backend';
 import { BreakTrackerStatus } from '../presence/usePresenceTracker';
-import { GuardState } from '../guard/useGuard';
 import { LeaveBalance, PresenceMonthSummary, UserSession } from '../types';
 import { formatDays, formatDuration, formatMonth, formatTime, monthKey } from '../utils/format';
 
@@ -26,7 +25,6 @@ interface DashboardScreenProps {
   session: UserSession;
   dataVersion: number;
   breakStatus?: BreakTrackerStatus;
-  guard?: GuardState;
   /** Local tracker logged-in flag — used when server summary is still stale. */
   trackerLoggedIn?: boolean | null;
   onWorkLogin?: () => Promise<void>;
@@ -42,7 +40,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   session,
   dataVersion,
   breakStatus,
-  guard,
   trackerLoggedIn,
   onWorkLogin,
   onWorkLogout,
@@ -112,18 +109,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }
   };
 
-  const answerAlert = async (alertId: string, reason: GuardReason) => {
-    if (!guard) return;
-    setAnswering(alertId);
-    try {
-      await guard.answer(alertId, reason);
-    } catch (err: any) {
-      setError(err?.message || 'Could not save your answer');
-    } finally {
-      setAnswering(null);
-    }
-  };
-
   const shiftMonth = (delta: number) => {
     const [y, m] = month.split('-').map(Number);
     setMonth(monthKey(new Date(y, m - 1 + delta, 1)));
@@ -143,7 +128,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const meetingMinutes = todayBreaks
     .filter((b) => b.break_type === 'MEETING')
     .reduce((sum, b) => sum + (b.duration_minutes || 0), 0);
-  const breaksToLabel = todayBreaks.filter((b) => b.needs_label);
+  // Only short away gaps ask Meeting/Lunch; ≥1h is Lunch automatically.
+  const breaksToLabel = todayBreaks.filter(
+    (b) => b.needs_label && (b.duration_minutes == null || b.duration_minutes < 60)
+  );
   // Worked = login→logout span minus break time.
   const spanMinutes = (() => {
     if (!today?.first_login) return today?.worked_minutes ?? 0;
@@ -206,15 +194,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {error && <div className="alert-error text-xs">{error}</div>}
 
-      {(breaksToLabel.length > 0 || (guard?.openAlerts.length ?? 0) > 0) && (
+      {breaksToLabel.length > 0 && (
         <div className="card answer-card">
           <div className="card-title-row">
             <span className="card-title">
               <BellRing className="icon-xs" /> Where were you?
             </span>
-            <span className="badge badge-warning">{breaksToLabel.length + (guard?.openAlerts.length ?? 0)}</span>
+            <span className="badge badge-warning">{breaksToLabel.length}</span>
           </div>
-          <p className="answer-lead">Tap one option. Only Meeting or Lunch are allowed.</p>
+          <p className="answer-lead">
+            You were away — pick Meeting or Lunch. If you do not choose within 1 hour, it becomes Lunch.
+          </p>
           {breaksToLabel.map((b) => (
             <div key={b.id} className="answer-block">
               <div className="answer-meta">
@@ -241,36 +231,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   <Utensils className="icon-sm" />
                   <strong>Lunch</strong>
                   <span>Taken off hours</span>
-                </button>
-              </div>
-            </div>
-          ))}
-          {guard?.openAlerts.map((a) => (
-            <div key={a.id} className="answer-block">
-              <div className="answer-meta">
-                Check {formatTime(a.occurred_at)}
-                {a.detail ? ` · ${a.detail}` : ''}
-              </div>
-              <div className="answer-choice-grid">
-                <button
-                  type="button"
-                  className="answer-choice meeting"
-                  disabled={answering === a.id}
-                  onClick={() => void answerAlert(a.id, 'IN_MEETING')}
-                >
-                  <Users className="icon-sm" />
-                  <strong>Meeting</strong>
-                  <span>I was in a meeting</span>
-                </button>
-                <button
-                  type="button"
-                  className="answer-choice lunch"
-                  disabled={answering === a.id}
-                  onClick={() => void answerAlert(a.id, 'LUNCH')}
-                >
-                  <Utensils className="icon-sm" />
-                  <strong>Lunch</strong>
-                  <span>I was at lunch</span>
                 </button>
               </div>
             </div>

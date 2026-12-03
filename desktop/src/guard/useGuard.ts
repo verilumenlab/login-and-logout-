@@ -1,11 +1,9 @@
 /**
- * Renderer side of the WorkPulse guard.
+ * Renderer side of the WorkPulse laptop helper.
  *
- * - Loads the employee's guard policy from the server (hourly) and hands it to the main process,
- *   which runs the random checks, alarm, tool scan and watchdog.
- * - Sends a heartbeat so the server can spot a laptop that goes silent while logged in to work.
- * - Forwards alerts queued by the main process to the server (re-queues them if offline).
- * - Lists the employee's open alerts so they can answer with Meeting or Lunch.
+ * - Loads policy and forwards quiet alerts.
+ * - Heartbeats so the portal can see online laptops.
+ * - No laptop sound (alarms / admin ring removed).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -53,7 +51,15 @@ export function useGuard(
     if (!active) return;
     try {
       const alerts = await getMyGuardAlerts();
-      setOpenAlerts(alerts.filter((a) => a.review_status === 'OPEN'));
+      // Never show retired watchdog/restart prompts (Meeting/Lunch for "guard stopped").
+      setOpenAlerts(
+        alerts.filter(
+          (a) =>
+            a.review_status === 'OPEN' &&
+            a.kind !== 'GUARD_STOPPED' &&
+            a.kind !== 'APP_STOPPED'
+        )
+      );
     } catch {
       // offline: keep what we have
     }
@@ -61,7 +67,9 @@ export function useGuard(
 
   const flushAlerts = useCallback(async () => {
     if (!active) return;
-    const queued = await drainGuardAlerts();
+    const queued = (await drainGuardAlerts()).filter(
+      (a) => a.kind !== 'GUARD_STOPPED' && a.kind !== 'APP_STOPPED'
+    );
     if (!queued.length) return;
     try {
       await reportGuardAlerts(queued);
@@ -96,7 +104,7 @@ export function useGuard(
         ...env,
       });
     } catch {
-      // offline: the server raises DEVICE_SILENT if this lasts while logged in
+      // offline
     }
     await flushAlerts();
   }, [active, deviceId, flushAlerts]);
@@ -119,19 +127,15 @@ export function useGuard(
     return () => window.clearInterval(timer);
   }, [active, beat, heartbeatMs]);
 
-  // Send right away when the main process queues an alert, and on every work login/logout change.
   useEffect(() => onGuardAlertQueued(() => void flushAlerts()), [flushAlerts]);
   useEffect(() => {
     if (active) void beat();
   }, [active, workLoggedIn, beat]);
 
-  const answer = useCallback(
-    async (alertId: string, reason: GuardReason) => {
-      await giveGuardReason(alertId, reason);
-      setOpenAlerts((prev) => prev.filter((a) => a.id !== alertId));
-    },
-    []
-  );
+  const answer = useCallback(async (alertId: string, reason: GuardReason) => {
+    await giveGuardReason(alertId, reason);
+    setOpenAlerts((prev) => prev.filter((a) => a.id !== alertId));
+  }, []);
 
   return { openAlerts, answer, refreshAlerts };
 }

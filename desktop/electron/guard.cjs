@@ -1,25 +1,8 @@
 /**
- * WorkPulse guard (main process). Runs while the window is hidden in the tray.
+ * WorkPulse laptop helper (main process).
  *
- * While the employee is logged in to work:
- * - Random presence checks (policy.checks_per_hour, at unpredictable times): laptop must be in use
- *   and, when required, on an office Wi-Fi network. Otherwise: alarm + notification + alert.
- *   The employee answers in WorkPulse with one of two reasons: Meeting or Lunch.
- * - Fake-activity detection: keyboard/mouse "activity" arriving at machine-regular intervals
- *   (mouse jiggler, auto-clicker script) raises FAKE_ACTIVITY.
- * - Tool scan: remote-control apps (AnyDesk, TeamViewer, ...), auto-clicker / anti-idle tools,
- *   Remote Desktop sessions, and virtual machines.
- * - Watchdog (installed Windows app): if WorkPulse is closed or killed, a hidden helper plays the
- *   alarm and restarts it; if the helper is killed, the app plays the alarm and starts a new one.
- * - Start-with-Windows is switched back on if someone turns it off.
- *
- * The alarm is 3 seconds: volume rises smoothly then falls (siren pitch sweep). With
- * policy.force_volume the laptop is unmuted and raised to at least 80% for the alarm, then restored.
- *
- * Alerts are kept in a durable queue (survives restarts); the renderer drains it and sends it to
- * the server, which emails the manager for serious kinds.
- *
- * Work logout, sign-out, installing an update and Windows shutdown disarm the watchdog (no alarm).
+ * No laptop sound — alarms / sirens / Call-laptop ring are removed.
+ * Still tracks policy, idle breaks, optional quiet alerts, and the Windows watchdog restart.
  */
 
 const { app, powerMonitor } = require('electron');
@@ -27,8 +10,6 @@ const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const ALARM_SECONDS = 3;
-const ALARM_MIN_VOLUME = 0.8;
 const WATCHDOG_POLL_SECONDS = 10;
 const WATCHDOG_GRACE_SECONDS = 15;
 /** Tool scan cadence while logged in to work. */
@@ -43,11 +24,11 @@ const MAX_QUEUE = 300;
 
 const DEFAULT_POLICY = {
   idle_break_minutes: 10,
-  checks_per_hour: 3,
+  checks_per_hour: 0, // automatic presence checks off
   not_in_use_minutes: 10,
   require_office_wifi: false,
   office_ssids: [],
-  force_volume: true,
+  force_volume: false,
   heartbeat_seconds: 300,
   track_breaks: true,
 };
@@ -77,7 +58,6 @@ let scanTimer = null;
 let activityTimer = null;
 let watchdog = null;
 let armed = false;
-let lastAlarmAt = 0;
 let environment = { is_virtual_machine: false, remote_session: false };
 // Fake-activity state
 let lastIdle = 0;
@@ -89,10 +69,6 @@ function dataPath(name) {
   return path.join(app.getPath('userData'), name);
 }
 
-function alarmWavPath() {
-  return dataPath('workpulse-alarm.wav');
-}
-
 function disarmFlagPath() {
   return dataPath(`guard-disarm-${process.pid}.flag`);
 }
@@ -101,131 +77,14 @@ function queuePath() {
   return dataPath('guard-alerts.json');
 }
 
-// ---------------------------------------------------------------- alarm sound
-
-/** 16-bit mono PCM WAV: sine siren whose volume rises from silent to full and back. */
-function buildAlarmWav(file) {
-  const rate = 22050;
-  const samples = rate * ALARM_SECONDS;
-  const data = Buffer.alloc(samples * 2);
-  let phase = 0;
-  for (let i = 0; i < samples; i++) {
-    const t = i / samples; // 0..1
-    const volume = Math.sin(Math.PI * t) ** 2; // slow rise, peak in the middle, slow fall
-    const freq = 700 + 500 * (0.5 - 0.5 * Math.cos(2 * Math.PI * 3 * t)); // sweeps 700→1200 Hz, 3 times
-    phase += (2 * Math.PI * freq) / rate;
-    data.writeInt16LE(Math.round(Math.sin(phase) * volume * 0.95 * 32767), i * 2);
-  }
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + data.length, 4);
-  header.write('WAVE', 8);
-  header.write('fmt ', 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20); // PCM
-  header.writeUInt16LE(1, 22); // mono
-  header.writeUInt32LE(rate, 24);
-  header.writeUInt32LE(rate * 2, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(data.length, 40);
-  fs.writeFileSync(file, Buffer.concat([header, data]));
-}
-
-function ensureAlarmWav() {
-  const file = alarmWavPath();
-  if (!fs.existsSync(file)) buildAlarmWav(file);
-  return file;
-}
-
-/**
- * Windows: optionally unmute and raise the default speaker to at least $MinVolume, play the WAV,
- * then restore the previous volume / mute state. Uses the Core Audio endpoint-volume COM API.
- */
-const ALARM_SCRIPT = `
-param([string]$Wav, [int]$Force = 1, [double]$MinVolume = 0.8)
-$restore = $null
-if ($Force -eq 1) {
-  try {
-    Add-Type -ErrorAction Stop -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioEndpointVolume {
-  int f(); int g(); int h(); int i();
-  int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
-  int j();
-  int GetMasterVolumeLevelScalar(out float pfLevel);
-  int k(); int l(); int m(); int n();
-  int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
-  int GetMute(out bool pbMute);
-}
-[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDevice { int Activate(ref Guid id, int clsCtx, int activationParams, out IAudioEndpointVolume aev); }
-[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDeviceEnumerator { int f(); int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint); }
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorComObject { }
-public class WpAudio {
-  static IAudioEndpointVolume Vol() {
-    var enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
-    IMMDevice dev = null;
-    Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out dev));
-    IAudioEndpointVolume epv = null;
-    var epvid = typeof(IAudioEndpointVolume).GUID;
-    Marshal.ThrowExceptionForHR(dev.Activate(ref epvid, 23, 0, out epv));
-    return epv;
-  }
-  public static float GetLevel() { float v; Vol().GetMasterVolumeLevelScalar(out v); return v; }
-  public static bool GetMuted() { bool m; Vol().GetMute(out m); return m; }
-  public static void Set(float level, bool mute) {
-    var v = Vol();
-    v.SetMute(mute, Guid.Empty);
-    v.SetMasterVolumeLevelScalar(level, Guid.Empty);
-  }
-}
-'@
-    $restore = @{ Level = [WpAudio]::GetLevel(); Muted = [WpAudio]::GetMuted() }
-    $target = [Math]::Max([double]$restore.Level, $MinVolume)
-    [WpAudio]::Set([float]$target, $false)
-  } catch { $restore = $null }
-}
-try { (New-Object System.Media.SoundPlayer $Wav).PlaySync() } catch {}
-if ($restore) { try { [WpAudio]::Set([float]$restore.Level, [bool]$restore.Muted) } catch {} }
-`;
-
-function alarmScriptPath() {
-  const file = dataPath('workpulse-alarm.ps1');
-  try {
-    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== ALARM_SCRIPT) fs.writeFileSync(file, ALARM_SCRIPT);
-  } catch (err) {
-    console.warn('[guard] could not write alarm script:', err);
-  }
-  return file;
-}
-
-/** Play the alarm once (ignored if one played in the last few seconds). */
-function playAlarm(reason) {
-  const now = Date.now();
-  if (now - lastAlarmAt < (ALARM_SECONDS + 1) * 1000) return;
-  lastAlarmAt = now;
-  console.warn('[guard] alarm:', reason);
-  try {
-    const wav = ensureAlarmWav();
-    if (process.platform === 'win32') {
-      spawn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File',
-          alarmScriptPath(), '-Wav', wav, '-Force', policy.force_volume ? '1' : '0', '-MinVolume', String(ALARM_MIN_VOLUME)],
-        { windowsHide: true, stdio: 'ignore' }
-      ).on('error', () => undefined);
-    } else if (process.platform === 'darwin') {
-      spawn('afplay', [wav], { stdio: 'ignore' }).on('error', () => undefined);
-    } else {
-      spawn('aplay', ['-q', wav], { stdio: 'ignore' }).on('error', () => undefined);
+/** Delete leftover alarm files from older installs (no laptop sound anymore). */
+function clearLegacyAlarmFiles() {
+  for (const name of ['workpulse-alarm.wav', 'workpulse-alarm.ps1']) {
+    try {
+      fs.rmSync(dataPath(name), { force: true });
+    } catch {
+      // ignore
     }
-  } catch (err) {
-    console.warn('[guard] alarm failed:', err);
   }
 }
 
@@ -277,8 +136,11 @@ function queueAlert(kind, detail, metadata = {}, dedupeKey = null) {
   }
 }
 
+/** Watchdog / restart prompts are retired — never send them to the server. */
+const OBSOLETE_ALERT_KINDS = new Set(['GUARD_STOPPED', 'APP_STOPPED']);
+
 function drainAlerts() {
-  const queue = loadQueue();
+  const queue = loadQueue().filter((a) => !OBSOLETE_ALERT_KINDS.has(String(a.kind || '')));
   saveQueue([]);
   return queue;
 }
@@ -287,7 +149,10 @@ function requeueAlerts(alerts) {
   if (!Array.isArray(alerts) || !alerts.length) return;
   const queue = loadQueue();
   const known = new Set(queue.map((a) => a.client_event_id));
-  for (const a of alerts) if (!known.has(a.client_event_id)) queue.push(a);
+  for (const a of alerts) {
+    if (OBSOLETE_ALERT_KINDS.has(String(a.kind || ''))) continue;
+    if (!known.has(a.client_event_id)) queue.push(a);
+  }
   saveQueue(queue);
 }
 
@@ -307,13 +172,17 @@ function workLoggedIn() {
 // ---------------------------------------------------------------- random presence checks
 
 function nextCheckDelayMs() {
-  const perHour = Math.max(1, Number(policy.checks_per_hour) || 1);
+  const perHour = Math.max(0, Number(policy.checks_per_hour) || 0);
+  if (perHour <= 0) return null;
   const meanMs = (60 * 60 * 1000) / perHour;
   return Math.round(meanMs * (0.5 + Math.random())); // 50%–150% of the average gap: unpredictable
 }
 
 function scheduleNextCheck() {
   if (checkTimer) clearTimeout(checkTimer);
+  checkTimer = null;
+  const delay = nextCheckDelayMs();
+  if (delay == null) return; // automatic presence checks off
   checkTimer = setTimeout(async () => {
     try {
       await runPresenceCheck();
@@ -321,7 +190,7 @@ function scheduleNextCheck() {
       console.warn('[guard] check failed:', err);
     }
     scheduleNextCheck();
-  }, nextCheckDelayMs());
+  }, delay);
 }
 
 function onOfficeWifi(wifi) {
@@ -359,11 +228,7 @@ async function runPresenceCheck() {
     queueAlert('NOT_IN_USE', `Random check: no keyboard or mouse use for ${mins} minutes.`, { idle_seconds: idle });
   }
   if (!problems.length) return;
-  playAlarm(`check: ${problems.join('; ')}`);
-  deps.notify(
-    'WorkPulse check',
-    `You are logged in to work, but ${problems.join(' and ')}. Open WorkPulse and choose Meeting or Lunch.`
-  );
+  // Quiet — no laptop sound.
 }
 
 // ---------------------------------------------------------------- fake activity (jiggler / script)
@@ -395,8 +260,6 @@ function sampleActivity() {
     { mean_gap_seconds: Math.round(mean), samples: gaps.length },
     hourKey()
   );
-  playAlarm('fake activity');
-  deps.notify('WorkPulse check', 'Automatic mouse/keyboard activity was detected. Your manager has been informed.');
   activityResumes = [];
 }
 
@@ -467,10 +330,7 @@ async function scanTools() {
   if (found.vm) {
     queueAlert('VIRTUAL_MACHINE', 'WorkPulse is running inside a virtual machine.', {}, dayKey());
   }
-  if (findings.length) {
-    playAlarm(`scan: ${findings.join(', ')}`);
-    deps.notify('WorkPulse check', `WorkPulse detected ${findings.join(' and ')}. Your manager has been informed.`);
-  }
+  // Quiet — findings are queued as alerts only; no laptop sound.
 }
 
 // ---------------------------------------------------------------- start with Windows
@@ -492,7 +352,7 @@ function ensureStartWithWindows() {
 // ---------------------------------------------------------------- watchdog (Windows, installed app)
 
 const WATCHDOG_SCRIPT = `
-param([int]$AppPid, [string]$Exe, [string]$Alarm, [string]$Wav, [string]$Flag, [int]$Poll, [int]$Grace, [int]$Force)
+param([int]$AppPid, [string]$Exe, [string]$Flag, [int]$Poll, [int]$Grace)
 while ($true) {
   Start-Sleep -Seconds $Poll
   if (Test-Path -LiteralPath $Flag) { exit }
@@ -500,7 +360,6 @@ while ($true) {
   # App is gone. Wait so a Windows shutdown/sign-out can end this process first.
   Start-Sleep -Seconds $Grace
   if (Test-Path -LiteralPath $Flag) { exit }
-  try { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $Alarm -Wav $Wav -Force $Force } catch {}
   Start-Process -FilePath $Exe -ArgumentList '--hidden', '--restarted-by-guard'
   exit
 }
@@ -518,18 +377,15 @@ function startWatchdog() {
     const child = spawn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
-        '-AppPid', String(process.pid), '-Exe', process.execPath, '-Alarm', alarmScriptPath(), '-Wav', ensureAlarmWav(),
-        '-Flag', disarmFlagPath(), '-Poll', String(WATCHDOG_POLL_SECONDS), '-Grace', String(WATCHDOG_GRACE_SECONDS),
-        '-Force', policy.force_volume ? '1' : '0'],
+        '-AppPid', String(process.pid), '-Exe', process.execPath,
+        '-Flag', disarmFlagPath(), '-Poll', String(WATCHDOG_POLL_SECONDS), '-Grace', String(WATCHDOG_GRACE_SECONDS)],
       { detached: true, windowsHide: true, stdio: 'ignore' }
     );
     child.on('error', (err) => console.warn('[guard] watchdog failed to start:', err));
     child.on('exit', () => {
       if (watchdog === child) watchdog = null;
-      // Watchdog was stopped while still armed → sound, report, and start it again.
+      // Watchdog stopped while still armed → restart quietly (no sound, no Meeting/Lunch prompt).
       if (armed) {
-        playAlarm('watchdog was stopped');
-        queueAlert('GUARD_STOPPED', 'The WorkPulse background guard was stopped (for example in Task Manager).');
         setTimeout(() => armed && startWatchdog(), 2000);
       }
     });
@@ -586,12 +442,7 @@ function getEnvironment() {
 
 function startGuard(options) {
   deps = { ...deps, ...options };
-  try {
-    ensureAlarmWav();
-    alarmScriptPath();
-  } catch (err) {
-    console.warn('[guard] could not write alarm files:', err);
-  }
+  clearLegacyAlarmFiles();
   scheduleNextCheck();
   if (!activityTimer) {
     activityTimer = setInterval(() => {
@@ -612,10 +463,6 @@ function startGuard(options) {
   // Windows shutdown / sign-out is not the employee stopping the app.
   powerMonitor.on('shutdown', disarm);
   syncWithSession();
-  if (process.argv.includes('--restarted-by-guard')) {
-    queueAlert('APP_STOPPED', 'WorkPulse was closed or stopped while logged in to work; the guard restarted it.');
-    deps.notify('WorkPulse restarted', 'WorkPulse must keep running while you are logged in to work.');
-  }
 }
 
 module.exports = {
@@ -626,11 +473,8 @@ module.exports = {
   drainAlerts,
   requeueAlerts,
   disarm,
-  playAlarm,
   runPresenceCheck,
-  buildAlarmWav,
   classifyScan,
-  ALARM_SCRIPT,
   SCAN_SCRIPT,
   WATCHDOG_SCRIPT,
 };

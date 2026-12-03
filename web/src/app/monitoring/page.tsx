@@ -134,8 +134,8 @@ export default function MonitoringPage() {
             <Siren className="w-6 h-6 text-rose-600" /> Monitoring
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-            Live checks from employee laptops. Staff reply with <strong>Meeting</strong> or{' '}
-            <strong>Lunch</strong> — then you Accept or mark a Violation.
+            Staff reply with <strong>Meeting</strong> or <strong>Lunch</strong> on alerts — then you Accept or mark a
+            Violation. Laptops do not play any sound.
           </p>
         </div>
         <button

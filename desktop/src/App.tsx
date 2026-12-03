@@ -104,7 +104,8 @@ export default function App() {
     recordWorkLogout,
     syncWorkStartFromServer,
   } = usePresenceTracker(device, session !== null, handleSessionExpired, session, setNotice, setWorkdayCheck);
-  const guard = useGuard(session !== null, device?.device_id ?? null, status.isLoggedIn);
+  // Quiet heartbeat / policy sync — no laptop sound.
+  useGuard(session !== null, device?.device_id ?? null, status.isLoggedIn);
 
   const handleLogin = (newSession: UserSession) => {
     bindQueueToUser(newSession.user_id);
@@ -275,7 +276,6 @@ export default function App() {
             session={session}
             dataVersion={dataVersion}
             breakStatus={breakStatus}
-            guard={guard}
             trackerLoggedIn={status.isLoggedIn}
             onWorkLogin={recordWorkLogin}
             onWorkLogout={handleWorkLogoutClick}
