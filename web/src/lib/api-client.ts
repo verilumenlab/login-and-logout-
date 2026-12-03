@@ -116,6 +116,10 @@ export interface Employee {
   has_admin_password?: boolean;
   employment_status: 'ACTIVE' | 'ON_LEAVE' | 'PROBATION' | 'TERMINATED';
   is_active: boolean;
+  /** False = no breaks are recorded or shown for this employee. */
+  track_breaks?: boolean;
+  /** Minutes without keyboard/mouse use before an idle break starts (null = organization default). */
+  idle_break_minutes?: number | null;
   role_name?: string | null;
   manager?: EmployeeManagerInfo | null;
   hr_rep?: EmployeeManagerInfo | null;
@@ -165,6 +169,8 @@ export interface EmployeeUpdate {
   employment_status?: string;
   is_active?: boolean;
   role_name?: string;
+  track_breaks?: boolean;
+  idle_break_minutes?: number;
 }
 
 /** Roles that can be assigned from the portal. Administrator is offered to administrators only. */
@@ -556,6 +562,7 @@ export interface TeamPresenceRow {
   logout_reason?: string | null;
   break_count?: number;
   total_break_minutes?: number;
+  unpaid_break_minutes?: number;
   workday_status?: string | null;
   confirmation_status?: string | null;
   completed_nine_hours?: boolean;
@@ -607,6 +614,7 @@ export interface PresenceDay {
   worked_minutes: number;
   break_count?: number;
   total_break_minutes?: number;
+  unpaid_break_minutes?: number;
   status: string | null;
   first_wifi_connected_at: string | null;
   wifi_networks: string[];
@@ -1543,6 +1551,67 @@ export class ApiClient {
   async checkMissedSchedules(): Promise<any> {
     return this.request<any>('/schedules/check-missed', { method: 'POST' });
   }
+
+  // ---------------------------------------------------------------- WorkPulse guard (monitoring)
+
+  async listGuardAlerts(params: {
+    start_date?: string;
+    end_date?: string;
+    employee_id?: string;
+    kind?: string;
+    review_status?: string;
+  } = {}): Promise<GuardAlert[]> {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v) q.set(k, v);
+    });
+    const qs = q.toString();
+    return this.request<GuardAlert[]>(`/guard/alerts${qs ? `?${qs}` : ''}`);
+  }
+
+  async reviewGuardAlert(id: string, decision: 'APPROVED' | 'REJECTED', note?: string): Promise<GuardAlert> {
+    return this.request<GuardAlert>(`/guard/alerts/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note: note || null }),
+    });
+  }
+
+  async getGuardOverview(): Promise<GuardOverview> {
+    return this.request<GuardOverview>('/guard/overview');
+  }
 }
 
 export const apiClient = new ApiClient();
+
+export interface GuardAlert {
+  id: string;
+  employee_id: string;
+  employee_name?: string | null;
+  employee_code?: string | null;
+  device_id?: string | null;
+  kind: string;
+  occurred_at: string;
+  detail?: string | null;
+  review_status: 'OPEN' | 'EXCUSED' | 'APPROVED' | 'REJECTED';
+  /** Employee's answer: only IN_MEETING or LUNCH. */
+  excuse_reason?: 'IN_MEETING' | 'LUNCH' | null;
+  excuse_note?: string | null;
+  excused_at?: string | null;
+  reviewed_at?: string | null;
+  review_note?: string | null;
+  manager_emailed?: boolean;
+}
+
+export interface GuardOverview {
+  open_alerts: number;
+  awaiting_review: number;
+  alerts_today_by_kind: Record<string, number>;
+  silent_devices: {
+    employee_id: string;
+    employee_name: string;
+    device_id: string;
+    last_seen_at: string;
+    minutes_silent: number;
+  }[];
+  break_tracking_off: { employee_id: string; employee_name: string; code: string }[];
+}

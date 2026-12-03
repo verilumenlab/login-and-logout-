@@ -79,6 +79,8 @@ export default function EmployeeDetailsPage() {
         hire_date: emp.hire_date,
         employment_status: emp.employment_status,
         role_name: emp.role_name || 'Employee',
+        track_breaks: emp.track_breaks !== false,
+        idle_break_minutes: emp.idle_break_minutes ?? 0,
       });
     } catch (err: any) {
       setError(err.message || 'Failed to load employee details');
@@ -311,6 +313,9 @@ export default function EmployeeDetailsPage() {
           </span>
           <span className="text-xs text-slate-400">
             Employment Status: <strong className="text-slate-700 uppercase">{employee.employment_status}</strong>
+            {employee.track_breaks === false ? (
+              <span className="ml-2 text-amber-700">· Break tracking off</span>
+            ) : null}
           </span>
         </div>
       </div>
@@ -495,6 +500,42 @@ export default function EmployeeDetailsPage() {
                 <option value="PROBATION">PROBATION</option>
                 <option value="TERMINATED">TERMINATED</option>
               </select>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={editForm.track_breaks !== false}
+              onChange={(e) => setEditForm({ ...editForm, track_breaks: e.target.checked })}
+            />
+            <span>
+              <span className="font-semibold">Track breaks</span>
+              <span className="block text-xs text-slate-500">
+                Untick to stop recording and showing breaks for this employee (idle, screen lock, sleep, app close
+                and manual breaks). Worked hours then run from login to logout without break deductions.
+              </span>
+            </span>
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Idle minutes before a break</label>
+              <input
+                type="number"
+                min={0}
+                max={120}
+                value={editForm.idle_break_minutes ?? 0}
+                disabled={editForm.track_breaks === false}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, idle_break_minutes: Math.max(0, Math.min(120, Number(e.target.value) || 0)) })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100"
+              />
+              <p className="text-xs text-slate-500 mt-1">
+                No keyboard or mouse use for this long starts a break. 0 = company default (10 minutes).
+              </p>
             </div>
           </div>
 

@@ -25,7 +25,7 @@ from app.models.office import LocationVerification
 from app.models.os_event import OSSessionEvent
 from app.models.presence import PresenceEvent, PresenceEventType
 from app.models.schedule import Holiday
-from app.services.attendance_engine import ensure_utc
+from app.services.attendance_engine import employee_tracks_breaks, ensure_utc
 
 DEFAULT_WORKING_WEEKDAYS = [1, 2, 3, 4, 5]
 
@@ -389,7 +389,9 @@ async def build_report_dataset(
             still_open = bool(ordered) and ordered[-1].event_type == AttendanceEventType.CLOCK_IN
             net_min = a.total_work_minutes or 0
             break_min = a.total_break_minutes or 0
-            break_count = len(a.breaks or [])
+            break_count = len(a.breaks or []) if employee_tracks_breaks(e) else 0
+            if not break_count:
+                break_min = 0
             wifi_events = wifi_by_emp_date.get((e.id, work_date), [])
             logout_source = "" if still_open else (_source_label(last_out.notes, last_out.source) if last_out else "")
             gps_lat, gps_lng = _gps_coords(first_in)

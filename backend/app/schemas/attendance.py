@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -65,6 +65,12 @@ class BreakStartRequest(BaseModel):
     source: BreakSource = BreakSource.MANUAL
     client_event_id: str | None = None
     occurred_at: datetime | None = None
+
+
+class BreakLabelRequest(BaseModel):
+    """Employees label their own break with one of two options only."""
+
+    break_type: Literal["LUNCH", "MEETING"]
 
 
 class BreakEndRequest(BaseModel):
@@ -208,3 +214,5 @@ class CurrentAttendanceStatusResponse(BaseModel):
     late_minutes: int = 0
     status: AttendanceStatus | None = None
     is_wfh: bool = False
+    # False when admin/HR switched break tracking off for this employee; the app then records no breaks.
+    break_tracking_enabled: bool = True

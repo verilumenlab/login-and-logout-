@@ -31,6 +31,7 @@ from app.models.leave import LeaveRequest
 from app.models.notification import EmailOutbox, OutboxStatus
 from app.models.organization import Organization
 from app.models.reporting import ReportFile, ReportJob, ReportSchedule, ReportStatus, ReportType
+from app.services.attendance_engine import employee_tracks_breaks
 from app.services.email_service import EmailService
 from app.services.report_dataset import build_report_dataset
 from app.services import report_generator as report_generator_module
@@ -366,7 +367,7 @@ async def preview_report_data(
     absent_cnt = sum(1 for r in records if r.status == AttendanceStatus.ABSENT)
     tot_work_min = sum(r.total_work_minutes or 0 for r in records)
     tot_break_min = sum(r.total_break_minutes or 0 for r in records)
-    tot_break_count = sum(len(r.breaks or []) for r in records)
+    tot_break_count = sum(len(r.breaks or []) for r in records if employee_tracks_breaks(r.employee))
     tot_work_hrs = round(tot_work_min / 60.0, 2)
     tot_break_hrs = round(tot_break_min / 60.0, 2)
     avg_daily_hrs = round(tot_work_hrs / max(1, present_cnt), 2)
@@ -391,8 +392,8 @@ async def preview_report_data(
             "clock_in": r.shift_start.strftime("%H:%M") if r.shift_start else "--:--",
             "clock_out": r.shift_end.strftime("%H:%M") if r.shift_end else "--:--",
             "work_hours": round((r.total_work_minutes or 0) / 60.0, 2),
-            "break_count": len(r.breaks or []),
-            "break_minutes": r.total_break_minutes or 0,
+            "break_count": len(r.breaks or []) if employee_tracks_breaks(r.employee) else 0,
+            "break_minutes": (r.total_break_minutes or 0) if employee_tracks_breaks(r.employee) else 0,
             "wifi_status": "VERIFIED",
         })
 

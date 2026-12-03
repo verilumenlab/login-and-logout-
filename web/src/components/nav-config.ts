@@ -12,6 +12,7 @@ import {
   Package,
   Shield,
   ShieldAlert,
+  Siren,
   Sliders,
   Timer,
   Users,
@@ -39,6 +40,7 @@ const REPORTS: NavItem = { href: '/reports', label: 'Reports', icon: FileSpreads
 const SCHEDULES: NavItem = { href: '/schedules', label: 'Report Schedules', icon: Timer };
 const EMAILS: NavItem = { href: '/emails', label: 'Email Outbox', icon: Mail };
 const MISSING_LOGIN: NavItem = { href: '/missing-login', label: 'Missing Login', icon: ShieldAlert }; // after 10:30 IST
+const MONITORING: NavItem = { href: '/monitoring', label: 'Monitoring', icon: Siren };
 const OFFICES: NavItem = { href: '/offices', label: 'Offices & Wi-Fi', icon: Globe };
 const DEVICES: NavItem = { href: '/devices', label: 'Devices', icon: Laptop };
 const ACTIVITY: NavItem = { href: '/activity', label: 'Laptop activity', icon: AppWindow };
@@ -47,19 +49,19 @@ const AUDIT: NavItem = { href: '/audit-logs', label: 'Audit Trail', icon: Shield
 const HEALTH: NavItem = { href: '/health', label: 'System Health', icon: HeartPulse };
 export const NAV_BY_ROLE: Record<UserRole, NavSection[]> = {
   ADMIN: [
-    { title: 'Daily', items: [OVERVIEW, PRESENCE, ATTENDANCE, LEAVE, MISSING_LOGIN] },
+    { title: 'Daily', items: [OVERVIEW, PRESENCE, ATTENDANCE, LEAVE, MISSING_LOGIN, MONITORING] },
     { title: 'People', items: [EMPLOYEES, DEPARTMENTS, ACTIVITY] },
     { title: 'Reports', items: [REPORTS, SCHEDULES, EMAILS] },
     { title: 'System', items: [OFFICES, DEVICES, RELEASES, AUDIT, HEALTH] },
   ],
   HR: [
-    { title: 'Daily', items: [OVERVIEW, PRESENCE, ATTENDANCE, LEAVE, MISSING_LOGIN] },
+    { title: 'Daily', items: [OVERVIEW, PRESENCE, ATTENDANCE, LEAVE, MISSING_LOGIN, MONITORING] },
     { title: 'People', items: [EMPLOYEES] },
     { title: 'Reports', items: [REPORTS, SCHEDULES, EMAILS] },
   ],
   // Manager portal matches HR: organization-wide people, leave, and reports.
   MANAGER: [
-    { title: 'Daily', items: [OVERVIEW, PRESENCE, ATTENDANCE, LEAVE] },
+    { title: 'Daily', items: [OVERVIEW, PRESENCE, ATTENDANCE, LEAVE, MONITORING] },
     { title: 'People', items: [EMPLOYEES] },
     { title: 'Reports', items: [REPORTS, SCHEDULES, EMAILS] },
   ],

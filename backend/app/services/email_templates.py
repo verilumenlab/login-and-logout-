@@ -772,6 +772,33 @@ Weekly Leave Digest ({week_range})
 Portal: {dashboard_url}/leave
         """.strip(),
     },
+    "guard_alert": {
+        "subject": "WorkPulse alert: {alert_title} — {employee_name}",
+        "badge_class": "badge-danger",
+        "badge_text": "WorkPulse Alert",
+        "html": """
+          <p>Hello <strong>{recipient_name}</strong>,</p>
+          <p>WorkPulse flagged <strong>{employee_name}</strong> ({employee_code}) while they were logged in to work.</p>
+
+          <div class="info-card">
+            <div class="info-row"><span class="info-label">Alert:</span> <span class="info-val">{alert_title}</span></div>
+            <div class="info-row"><span class="info-label">Time:</span> <span class="info-val">{alert_time}</span></div>
+            <div class="info-row"><span class="info-label">Details:</span> <span class="info-val">{alert_details}</span></div>
+          </div>
+
+          <div class="btn-container">
+            <a href="{dashboard_url}/monitoring" class="btn">Review in WorkPulse</a>
+          </div>
+        """,
+        "text": """
+WorkPulse alert: {alert_title}
+Employee: {employee_name} ({employee_code})
+Time: {alert_time}
+Details: {alert_details}
+
+Review: {dashboard_url}/monitoring
+        """.strip(),
+    },
     "system_critical_alert": {
         "subject": "CRITICAL ALERT: System Incident in {service_name} ({alert_time})",
         "badge_class": "badge-danger",

@@ -21,6 +21,13 @@ function logoutReasonLabel(reason?: string | null): string | null {
 
 type RangeId = 'week' | 'two_weeks' | 'month' | 'custom';
 
+/** Employees label breaks only as Lunch or Meeting; anything else is unlabelled away time. */
+function breakTypeLabel(type?: string | null): string {
+  if (type === 'LUNCH') return 'Lunch';
+  if (type === 'MEETING') return 'Meeting (counts as work)';
+  return 'Away (not labelled)';
+}
+
 const EVENT_LABELS: Record<string, string> = {
   APP_LOGIN: 'Desktop app sign-in',
   APP_LOGOUT: 'Desktop app sign-out',
@@ -211,7 +218,7 @@ export default function AttendancePage() {
   const handleRemoveBreak = async (br: PresenceBreak) => {
     if (!isAdmin) return;
     const ok = window.confirm(
-      `Remove this ${br.break_type} break (${formatTime(br.start_time)}${br.end_time ? ` – ${formatTime(br.end_time)}` : ''})?\nIt will no longer count in break time.`
+      `Remove this ${breakTypeLabel(br.break_type)} break (${formatTime(br.start_time)}${br.end_time ? ` – ${formatTime(br.end_time)}` : ''})?\nIt will no longer count in break time.`
     );
     if (!ok) return;
     setBreakBusyId(br.id);
@@ -452,7 +459,7 @@ export default function AttendancePage() {
                                   >
                                     <div className="min-w-0">
                                       <div className="font-semibold text-slate-800 dark:text-slate-100">
-                                        {br.break_type}
+                                        {breakTypeLabel(br.break_type)}
                                         <span className="ml-2 font-normal text-slate-500">
                                           {formatTime(br.start_time)}
                                           {br.end_time ? ` – ${formatTime(br.end_time)}` : ' – open'}
@@ -464,7 +471,7 @@ export default function AttendancePage() {
                                       <div className="text-[10px] text-slate-500 mt-0.5">
                                         {br.source}
                                         {br.admin_kept ? ' · kept by admin' : ''}
-                                        {br.reason ? ` · ${br.reason}` : ''}
+                                        {br.reason ? ` · ${br.reason.startsWith('label:') ? 'chosen by employee' : br.reason}` : ''}
                                       </div>
                                     </div>
                                     {isAdmin && (

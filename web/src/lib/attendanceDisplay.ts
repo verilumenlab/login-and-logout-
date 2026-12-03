@@ -75,7 +75,7 @@ export function correctedHistoryDay(day: PresenceDay): {
   const start = new Date(day.first_login).getTime();
   const endCap = dayEndMs(day.work_date);
   // Worked time excludes breaks (server minutes already do; span fallbacks subtract them).
-  const breakMins = day.total_break_minutes || 0;
+  const breakMins = day.unpaid_break_minutes ?? day.total_break_minutes ?? 0;
 
   const todayLocal = (() => {
     const n = new Date();

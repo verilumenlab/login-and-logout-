@@ -80,6 +80,18 @@ export interface PresenceEventOut {
   detail?: string | null;
 }
 
+export interface PresenceBreak {
+  id: string;
+  break_type: string;
+  start_time: string;
+  end_time: string | null;
+  duration_minutes: number | null;
+  source: string;
+  is_paid: boolean;
+  /** Ended break the employee still has to label Lunch or Meeting. */
+  needs_label?: boolean;
+}
+
 export interface PresenceDay {
   work_date: string;
   first_login: string | null;
@@ -88,6 +100,9 @@ export interface PresenceDay {
   worked_minutes: number;
   break_count?: number;
   total_break_minutes?: number;
+  /** Break minutes taken off worked time (Lunch / away). Meetings count as work. */
+  unpaid_break_minutes?: number;
+  breaks?: PresenceBreak[];
   status: string | null;
   first_wifi_connected_at: string | null;
   wifi_networks: string[];

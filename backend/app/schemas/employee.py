@@ -76,6 +76,10 @@ class EmployeeUpdate(BaseModel):
     employment_status: EmploymentStatus | None = None
     is_active: bool | None = None
     role_name: str | None = None
+    # Untick to stop recording and showing breaks for this employee.
+    track_breaks: bool | None = None
+    # Minutes without keyboard/mouse use before an idle break starts; 0 = organization default.
+    idle_break_minutes: int | None = Field(default=None, ge=0, le=120)
 
 
 class EmployeeResponse(BaseModel):
@@ -103,6 +107,8 @@ class EmployeeResponse(BaseModel):
     manager: EmployeeManagerInfo | None = None
     hr_rep: EmployeeManagerInfo | None = None
     metadata_json: dict[str, Any] | None = None
+    track_breaks: bool = True
+    idle_break_minutes: int | None = None
     created_at: datetime
     updated_at: datetime
     # Only set on create (and password reset): shown once so HR can confirm the welcome email.

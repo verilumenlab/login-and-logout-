@@ -278,6 +278,11 @@ def classify_break_type(
     return BreakType.PERSONAL
 
 
+def employee_tracks_breaks(employee: EmployeeProfile | None) -> bool:
+    """Admin/HR can switch break tracking off per employee (EmployeeProfile.track_breaks)."""
+    return employee is None or getattr(employee, "track_breaks", True) is not False
+
+
 def finalize_break(active_break: AttendanceBreak, end_time: datetime) -> AttendanceBreak:
     """Set end time, duration, and lunch reclassification on an open break."""
     t_end = ensure_utc(end_time) or datetime.now(UTC)
@@ -285,7 +290,8 @@ def finalize_break(active_break: AttendanceBreak, end_time: datetime) -> Attenda
     active_break.end_time = t_end
     active_break.duration_minutes = max(0, int((t_end - t_start).total_seconds() / 60))
     source = str(active_break.source or "MANUAL")
-    if source.startswith("AUTO"):
+    labelled = str(active_break.reason or "").startswith("label:")
+    if source.startswith("AUTO") and not labelled:
         classified = classify_break_type(t_start, t_end, current_type=active_break.break_type)
         active_break.break_type = classified
         active_break.is_paid = classified in (BreakType.COFFEE, BreakType.MEETING)
@@ -357,11 +363,13 @@ def calculate_daily_attendance(
         if not b.is_paid:
             total_unpaid_break_minutes += dur
 
-    # 6. Working minutes = login→logout span minus break time.
-    total_work_minutes = max(0, paired_minutes - total_break_minutes)
+    # 6. Working minutes = login→logout span minus unpaid break time (Lunch / away).
+    # Meetings are paid: they are shown as breaks but count as work.
+    total_work_minutes = max(0, paired_minutes - total_unpaid_break_minutes)
     if total_break_minutes > 0:
         notes.append(
-            f"Breaks recorded: {len(sorted_breaks)} · {total_break_minutes}m (deducted from worked time)"
+            f"Breaks recorded: {len(sorted_breaks)} · {total_break_minutes}m "
+            f"({total_unpaid_break_minutes}m deducted from worked time; meetings count as work)"
         )
     is_missing_checkout = False
 
@@ -540,6 +548,8 @@ async def recalculate_attendance_day(
         .order_by(AttendanceBreak.start_time)
     )
     breaks = list(breaks_res.scalars().all())
+    if not employee_tracks_breaks(att_day.employee):
+        breaks = []  # break tracking switched off: no break time shown or deducted
 
     # Perform pure deterministic calculation
     calc = calculate_daily_attendance(

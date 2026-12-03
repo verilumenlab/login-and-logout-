@@ -27,6 +27,8 @@ async function installUpdateAndRequireRelogin() {
     fromVersion: readPkgVersion(),
     toVersion,
   });
+  // Installing an update restarts the app on purpose: keep the guard quiet.
+  require('./guard.cjs').disarm();
   autoUpdater.quitAndInstall(false, true);
 }
 

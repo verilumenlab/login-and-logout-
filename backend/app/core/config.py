@@ -122,6 +122,17 @@ class Settings(BaseSettings):
     WEEKLY_REPORT_HR_EMAILS: str = "satish@verilumen.ai"
     WEEKLY_REPORT_MANAGER_EMAILS: str = "kp@verilumen.ai"
 
+    # WorkPulse guard (desktop anti-idle checks). Per-employee idle minutes override GUARD_IDLE_BREAK_MINUTES.
+    GUARD_IDLE_BREAK_MINUTES: int = 10
+    GUARD_CHECKS_PER_HOUR: int = 3  # random presence checks per hour while logged in to work
+    GUARD_NOT_IN_USE_MINUTES: int = 10  # idle this long at a check = "not using the laptop"
+    GUARD_REQUIRE_OFFICE_WIFI: bool = True  # skipped on work-from-home days or with no office networks set
+    GUARD_FORCE_VOLUME: bool = True  # unmute and raise volume before the alarm
+    GUARD_HEARTBEAT_SECONDS: int = 300
+    GUARD_SILENT_MINUTES: int = 20  # logged-in laptop with no check-in for this long → alert
+    GUARD_CLOCK_SKEW_SECONDS: int = 120
+    GUARD_EMAIL_MANAGER: bool = True
+
     # Employee Application Release Management (Electron / Windows)
     RELEASE_STORAGE_DIR: str = "storage/releases"
     RELEASE_CI_TOKEN: str = "change-me-release-ci-token-min-32-chars"

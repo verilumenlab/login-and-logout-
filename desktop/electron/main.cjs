@@ -4,6 +4,7 @@ const native = require('./native.cjs');
 const powerPresence = require('./power-presence.cjs');
 const updater = require('./updater.cjs');
 const sessionReset = require('./session-reset.cjs');
+const guard = require('./guard.cjs');
 
 // Windows toast header: show "WorkPulse Employee" instead of "electron.app…".
 if (process.platform === 'win32') {
@@ -167,6 +168,8 @@ function createWindow() {
       sandbox: false,
       // Keep presence / break / activity timers alive while hidden in the tray.
       backgroundThrottling: false,
+      // No developer tools in the installed app (they could be used to edit queued attendance data).
+      devTools: isDev,
     },
   });
 
@@ -183,6 +186,9 @@ function createWindow() {
   };
   win.once('ready-to-show', reveal);
   setTimeout(reveal, 4000);
+
+  // Windows sign-out / shutdown: not the employee stopping the app, so no alarm.
+  win.on('session-end', () => guard.disarm());
 
   // X / Alt+F4 → background (tray), not quit.
   win.on('close', (event) => {
@@ -288,6 +294,7 @@ function registerIpc() {
 
   ipcMain.handle('wp:setPresenceSession', async (_e, session) => {
     powerPresence.setSession(session || {});
+    guard.syncWithSession();
     if (session?.signedIn) {
       await catchUpPowerBootEvents();
       updater.setSessionContext({
@@ -301,26 +308,33 @@ function registerIpc() {
   ipcMain.handle('wp:drainBreakAwayQueue', async () => powerPresence.drainBreakQueue());
   ipcMain.handle('wp:getSystemIdleSeconds', async () => powerPresence.getSystemIdleSeconds());
   ipcMain.handle('wp:getActiveWindow', async () => native.getActiveWindow());
-  ipcMain.handle('wp:showNotification', async (_e, payload) => {
-    const title = String(payload?.title || 'WorkPulse').replace(/^WorkPulse\s*[—–-]\s*/i, '');
-    const body = String(payload?.body || '');
-    try {
-      if (!Notification.isSupported()) return { ok: false, reason: 'unsupported' };
-      const note = new Notification({
-        title,
-        body,
-        icon: notificationIcon(),
-        silent: false,
-        urgency: 'normal',
-      });
-      note.show();
-      return { ok: true };
-    } catch (err) {
-      console.warn('[notify]', err);
-      return { ok: false, reason: String(err) };
-    }
-  });
+  ipcMain.handle('wp:showNotification', async (_e, payload) => showNotification(payload));
+  ipcMain.handle('wp:setGuardPolicy', async (_e, policy) => guard.setPolicy(policy));
+  ipcMain.handle('wp:getGuardEnvironment', async () => guard.getEnvironment());
+  ipcMain.handle('wp:drainGuardAlerts', async () => guard.drainAlerts());
+  ipcMain.handle('wp:requeueGuardAlerts', async (_e, alerts) => guard.requeueAlerts(alerts));
   ipcMain.handle('wp:consumePostUpdateRelogin', async () => sessionReset.consumeReloginRequirement());
+}
+
+function showNotification(payload) {
+  const title = String(payload?.title || 'WorkPulse').replace(/^WorkPulse\s*[—–-]\s*/i, '');
+  const body = String(payload?.body || '');
+  try {
+    if (!Notification.isSupported()) return { ok: false, reason: 'unsupported' };
+    const note = new Notification({
+      title,
+      body,
+      icon: notificationIcon(),
+      silent: false,
+      urgency: 'normal',
+    });
+    note.on('click', () => showMainWindow());
+    note.show();
+    return { ok: true };
+  } catch (err) {
+    console.warn('[notify]', err);
+    return { ok: false, reason: String(err) };
+  }
 }
 
 if (gotLock) {
@@ -328,6 +342,15 @@ if (gotLock) {
     registerIpc();
     powerPresence.registerPowerMonitor();
     enableStartWithWindows();
+    guard.startGuard({
+      getSession: () => powerPresence.getSession(),
+      getConnectedWifi: () => native.getConnectedWifi(),
+      notify: (title, body) => showNotification({ title, body }),
+      broadcast: (channel, payload) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+      },
+      setIdleBreakStartSeconds: (seconds) => powerPresence.setIdleBreakStartSeconds(seconds),
+    });
 
     const reauth = await sessionReset.enforceReloginOnVersionChange(updater.readPkgVersion());
     forceShowForRelogin = Boolean(reauth?.required);

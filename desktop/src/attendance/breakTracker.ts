@@ -27,11 +27,17 @@ type OpenBreakState = {
 const QUEUE_KEY = '__break_queue_v1';
 const QUEUE_OWNER_KEY = '__break_queue_owner';
 const OPEN_BREAK_KEY = '__break_open_v1';
+/** Set when admin/HR switched break tracking off for this employee (from /attendance/status). */
+const TRACKING_OFF_KEY = '__break_tracking_off';
 const MAX_QUEUE = 500;
 const MAX_BATCH = 100;
 
-/** Idle seconds before an AUTO_IDLE break starts. */
-export const IDLE_BREAK_START_SECONDS = 30 * 60;
+/** Idle seconds before an AUTO_IDLE break starts (set from the server policy; default 10 min). */
+let idleBreakStartSeconds = 10 * 60;
+
+export function setIdleBreakStartSeconds(seconds: number): void {
+  if (Number.isFinite(seconds) && seconds >= 60) idleBreakStartSeconds = Math.round(seconds);
+}
 /** Idle must fall below this to end an AUTO_IDLE break. */
 export const IDLE_BREAK_END_SECONDS = 60;
 const LUNCH_WINDOW_START_HOUR = 12;
@@ -66,8 +72,27 @@ export function bindBreakQueueToUser(userId: string): void {
   if (localStorage.getItem(QUEUE_OWNER_KEY) !== userId) {
     localStorage.removeItem(QUEUE_KEY);
     localStorage.removeItem(OPEN_BREAK_KEY);
+    localStorage.removeItem(TRACKING_OFF_KEY);
     localStorage.setItem(QUEUE_OWNER_KEY, userId);
   }
+}
+
+export function isBreakTrackingEnabled(): boolean {
+  return localStorage.getItem(TRACKING_OFF_KEY) !== '1';
+}
+
+/**
+ * Apply the server's per-employee switch. Turning tracking off drops the open break and any
+ * queued break starts, so nothing is recorded, synced, or shown as "On break".
+ */
+export function setBreakTrackingEnabled(enabled: boolean): void {
+  if (enabled) {
+    localStorage.removeItem(TRACKING_OFF_KEY);
+    return;
+  }
+  localStorage.setItem(TRACKING_OFF_KEY, '1');
+  setOpenBreak(null);
+  saveQueue(loadQueue().filter((item) => item.action !== 'BREAK_START'));
 }
 
 export function pendingBreakCount(): number {
@@ -110,7 +135,7 @@ export function startAutoBreak(
   deviceId: string,
   occurredAt: string = new Date().toISOString()
 ): boolean {
-  if (getOpenBreak()) return false;
+  if (!isBreakTrackingEnabled() || getOpenBreak()) return false;
   const id = `brk:start:${source}:${shortTag(deviceId)}:${Date.parse(occurredAt) || Date.now()}`;
   enqueue([
     {
@@ -172,6 +197,7 @@ export function handleBreakAwaySignal(signal: BreakAwayPayload, deviceId: string
  * break now ends as soon as the employee is active again (idle under 60s).
  */
 export async function evaluateIdleBreak(deviceId: string): Promise<void> {
+  if (!isBreakTrackingEnabled()) return;
   const idle = await getSystemIdleSeconds();
   const open = getOpenBreak();
 
@@ -181,7 +207,7 @@ export async function evaluateIdleBreak(deviceId: string): Promise<void> {
     return;
   }
 
-  if (!open && idle >= IDLE_BREAK_START_SECONDS) {
+  if (!open && idle >= idleBreakStartSeconds) {
     // Idle start time is approximately now - idle seconds
     const started = new Date(Date.now() - idle * 1000).toISOString();
     startAutoBreak('AUTO_IDLE', deviceId, started);
@@ -193,7 +219,7 @@ export async function evaluateIdleBreak(deviceId: string): Promise<void> {
  * (app restart / cleared storage) but the employee is active again.
  */
 export function closeOrphanServerBreak(deviceId: string): boolean {
-  if (getOpenBreak()) return false;
+  if (!isBreakTrackingEnabled() || getOpenBreak()) return false;
   const occurredAt = new Date().toISOString();
   const id = `brk:end:ORPHAN:${shortTag(deviceId)}:${Date.parse(occurredAt) || Date.now()}`;
   enqueue([

@@ -395,11 +395,90 @@ export type CurrentAttendanceStatus = {
   work_date?: string | null;
   total_break_minutes?: number;
   current_break?: { start_time?: string; break_type?: string } | null;
+  /** False when admin/HR switched break tracking off for this employee. */
+  break_tracking_enabled?: boolean;
 };
 
 /** Live clock/break mode for the signed-in employee. */
 export function getAttendanceStatus(): Promise<CurrentAttendanceStatus> {
   return request<CurrentAttendanceStatus>('/attendance/status');
+}
+
+/** The only two labels an employee can give a break. Lunch is taken off hours; Meeting counts as work. */
+export type EmployeeBreakLabel = 'LUNCH' | 'MEETING';
+
+export function labelBreak(breakId: string, breakType: EmployeeBreakLabel): Promise<unknown> {
+  return request(`/attendance/breaks/${breakId}/label`, {
+    method: 'POST',
+    body: JSON.stringify({ break_type: breakType }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// WorkPulse guard (random checks, alerts, heartbeat)
+// ---------------------------------------------------------------------------
+
+export type GuardPolicy = {
+  idle_break_minutes: number;
+  checks_per_hour: number;
+  not_in_use_minutes: number;
+  require_office_wifi: boolean;
+  office_ssids: string[];
+  force_volume: boolean;
+  heartbeat_seconds: number;
+  track_breaks: boolean;
+  server_time: string;
+};
+
+export type GuardAlertPayload = {
+  client_event_id: string;
+  kind: string;
+  occurred_at: string;
+  device_id?: string | null;
+  detail?: string | null;
+  metadata?: Record<string, unknown> | null;
+};
+
+export type GuardAlert = {
+  id: string;
+  kind: string;
+  occurred_at: string;
+  detail?: string | null;
+  review_status: 'OPEN' | 'EXCUSED' | 'APPROVED' | 'REJECTED' | string;
+  excuse_reason?: string | null;
+};
+
+/** Reasons an employee can give for an alert: only Meeting or Lunch. */
+export type GuardReason = 'IN_MEETING' | 'LUNCH';
+
+export function getGuardPolicy(): Promise<GuardPolicy> {
+  return request<GuardPolicy>('/guard/policy');
+}
+
+export function sendGuardHeartbeat(payload: {
+  device_id: string;
+  client_time: string;
+  work_logged_in: boolean;
+  app_version?: string | null;
+  is_virtual_machine?: boolean;
+  remote_session?: boolean;
+}): Promise<{ server_time: string; clock_skew_seconds: number }> {
+  return request('/guard/heartbeat', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function reportGuardAlerts(alerts: GuardAlertPayload[]): Promise<{ received: number; inserted: number }> {
+  return request('/guard/alerts', { method: 'POST', body: JSON.stringify({ alerts }) });
+}
+
+export function getMyGuardAlerts(): Promise<GuardAlert[]> {
+  return request<GuardAlert[]>('/guard/alerts/mine?days=2');
+}
+
+export function giveGuardReason(alertId: string, reason: GuardReason): Promise<GuardAlert> {
+  return request<GuardAlert>(`/guard/alerts/${alertId}/excuse`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
 }
 
 // ---------------------------------------------------------------------------

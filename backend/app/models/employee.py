@@ -72,6 +72,10 @@ class EmployeeProfile(Base, UUIDMixin, TenantMixin, TimestampMixin):
         nullable=False,
     )
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSONBType, default=dict, nullable=True)
+    # False = no breaks are recorded or shown for this employee (set by admin/HR on the profile).
+    track_breaks: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sa.true(), nullable=False)
+    # Minutes without keyboard/mouse use before an idle break starts (None = organization default).
+    idle_break_minutes: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
 
     # Relationships
     organization: Mapped[Organization] = relationship("Organization", back_populates="employee_profiles")

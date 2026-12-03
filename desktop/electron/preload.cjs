@@ -15,6 +15,15 @@ contextBridge.exposeInMainWorld('workpulse', {
   getSystemIdleSeconds: () => ipcRenderer.invoke('wp:getSystemIdleSeconds'),
   getActiveWindow: () => ipcRenderer.invoke('wp:getActiveWindow'),
   showNotification: (payload) => ipcRenderer.invoke('wp:showNotification', payload),
+  setGuardPolicy: (policy) => ipcRenderer.invoke('wp:setGuardPolicy', policy),
+  getGuardEnvironment: () => ipcRenderer.invoke('wp:getGuardEnvironment'),
+  drainGuardAlerts: () => ipcRenderer.invoke('wp:drainGuardAlerts'),
+  requeueGuardAlerts: (alerts) => ipcRenderer.invoke('wp:requeueGuardAlerts', alerts),
+  onGuardAlertQueued: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('guard:alert-queued', handler);
+    return () => ipcRenderer.removeListener('guard:alert-queued', handler);
+  },
   onPowerEventQueued: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('power-presence:queued', handler);

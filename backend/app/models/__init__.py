@@ -51,6 +51,7 @@ from app.models.leave import (
     LeaveStatus,
     LeaveType,
 )
+from app.models.guard import GuardAlert, GuardDeviceStatus
 from app.models.missing_login import MissingLoginAlert, MissingLoginAlertStatus
 from app.models.notification import (
     DeliveryEventType,
@@ -91,6 +92,8 @@ from app.models.reporting import (
 from app.models.schedule import Holiday, WorkSchedule
 
 __all__ = [
+    "GuardAlert",
+    "GuardDeviceStatus",
     "Base",
     "UUIDMixin",
     "TimestampMixin",

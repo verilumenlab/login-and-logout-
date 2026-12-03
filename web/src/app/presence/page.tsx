@@ -84,7 +84,7 @@ function liveMinutes(row: TeamPresenceRow, workDate: string): number {
   const start = Math.max(new Date(row.first_login).getTime(), dayStart);
   const serverMins = row.worked_minutes || 0;
   // Worked time excludes breaks; client-side spans subtract them like the server does.
-  const breakMins = row.total_break_minutes || 0;
+  const breakMins = row.unpaid_break_minutes ?? row.total_break_minutes ?? 0;
 
   // Prefer backend-corrected minutes for closed days (breaks/repairs already applied).
   if (row.status === 'LOGGED_OUT') {
