@@ -91,3 +91,7 @@ backend/storage/
 uvicorn-*.log
 uvicorn-err.log
 uvicorn-out.log
+
+NEON_DATABASE_URL.local.txt
+*.dump
+
