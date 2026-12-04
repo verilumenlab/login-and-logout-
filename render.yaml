@@ -100,11 +100,4 @@ services:
     maxmemoryPolicy: noeviction
     ipAllowList: [] # internal connections only
 
-# Old Render database. The app now uses Neon (DATABASE_URL above). After the data has been copied
-# to Neon (see docs/NEON_MIGRATION.md), delete this block and the database in the Render dashboard.
-databases:
-  - name: workpulse-db
-    plan: free
-    region: singapore
-    databaseName: workpulse
-    user: workpulse
+# Database lives on Neon (DATABASE_URL above). Do not recreate a Render Postgres.
